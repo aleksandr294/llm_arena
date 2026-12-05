@@ -39,6 +39,8 @@ def test_upgrade_creates_the_export_index_and_downgrades(
         "model",
         "id",
     ]
+    # Later revisions add tables, so the index is compared at head.
+    command.upgrade(alembic_config(), "head")
     assert schema_drift(scratch_url) == []
 
     command.downgrade(alembic_config(), "0010")
