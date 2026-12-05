@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Final, Literal
 
+from cryptography.fernet import Fernet
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -113,6 +114,12 @@ class SettingsSchema(BaseSettings):
     # means unset; no prices are shipped.
     pricing_file: str | None = None
 
+    # Comma-separated Fernet keys that encrypt stored credentials (MCP
+    # servers, compressors). The first encrypts; all of them decrypt, so a
+    # new key is prepended to rotate. Blank means unset: then no credential
+    # can be stored.
+    credentials_encryption_keys: SecretStr | None = None
+
     @field_validator("jwt_secret_key")
     @classmethod
     def _jwt_secret_is_strong(cls, value: SecretStr) -> SecretStr:
@@ -186,6 +193,41 @@ class SettingsSchema(BaseSettings):
         if value is None or not value.strip():
             return None
         return value.strip()
+
+    @field_validator("credentials_encryption_keys", mode="before")
+    @classmethod
+    def _blank_credential_keys_are_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("credentials_encryption_keys")
+    @classmethod
+    def _credential_keys_are_valid(
+        cls, value: SecretStr | None
+    ) -> SecretStr | None:
+        # Messages name the setting but never echo a key.
+        if value is None:
+            return None
+        for position, key in enumerate(split_credential_keys(value), start=1):
+            try:
+                Fernet(key)
+            except (ValueError, TypeError):
+                raise ValueError(
+                    f"credentials_encryption_keys entry {position} is not a "
+                    "valid Fernet key"
+                ) from None
+        return value
+
+
+def split_credential_keys(value: SecretStr) -> list[str]:
+    """The non-empty, stripped entries of the comma-separated key list."""
+    keys = [k.strip() for k in value.get_secret_value().split(",")]
+    if not all(keys):
+        raise ValueError(
+            "credentials_encryption_keys must not contain empty entries"
+        )
+    return keys
 
 
 @lru_cache
