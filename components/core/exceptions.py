@@ -15,3 +15,15 @@ class PricingConfigError(Exception):
         super().__init__(f"Pricing file {path!r} is unusable: {reason}")
         self.path = path
         self.reason = reason
+
+
+class CredentialDecryptionError(Exception):
+    """Stored credentials could not be decrypted: tampered, truncated or
+    encrypted under a key that is no longer configured. The message never
+    carries the ciphertext, a key or the underlying error."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Stored credentials could not be decrypted with the configured "
+            "keys"
+        )
