@@ -105,6 +105,9 @@ Edit `.env`:
 - Optional: `ADMIN_SECRET_KEY` (at least 32 characters, different from
   `JWT_SECRET_KEY`) turns the admin panel on; leave it empty to keep it off.
   Set `ADMIN_SESSION_COOKIE_SECURE=false` only for plain-HTTP development.
+- Optional: `CREDENTIALS_ENCRYPTION_KEYS` (comma-separated Fernet keys)
+  encrypts stored MCP server credentials; without it no credential can be
+  stored. See [MCP servers](docs/mcp-servers.md).
 
 Never commit `.env`.
 
@@ -422,6 +425,7 @@ Reference pages (moved out of this file; content unchanged):
 - [Authentication and users](docs/authentication.md)
 - [Access control and ownership](docs/access-control.md)
 - [Admin panel](docs/admin-panel.md)
+- [MCP servers and stored credentials](docs/mcp-servers.md)
 - [Interactive API documentation](docs/api-documentation.md)
 - [Migrations](docs/migrations.md)
 - [Quality checks and real-provider tests](docs/testing.md)
