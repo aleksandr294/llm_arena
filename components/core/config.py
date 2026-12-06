@@ -1,8 +1,8 @@
 from functools import lru_cache
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Placeholder shipped in .env.example; must never be accepted as a real key.
 JWT_SECRET_PLACEHOLDER: Final = (
@@ -112,6 +112,19 @@ class SettingsSchema(BaseSettings):
     # Optional operator-supplied pricing file used to estimate costs. Blank
     # means unset; no prices are shipped.
     pricing_file: str | None = None
+
+    # Comma-separated hosts that may use plain http for MCP servers (local
+    # development only). Empty by default: MCP URLs must be https.
+    mcp_allow_http_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )
+
+    @field_validator("mcp_allow_http_hosts", mode="before")
+    @classmethod
+    def _split_mcp_http_hosts(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [h.strip().lower() for h in value.split(",") if h.strip()]
+        return value
 
     @field_validator("jwt_secret_key")
     @classmethod
