@@ -23,6 +23,7 @@ argon2-cffi = "^25.1.0"
 typer = "^0.27.3"
 fastadmin = {version = "~0.10", extras = ["fastapi", "sqlalchemy"]}
 prometheus-client = "^0.21"
+mcp = "^1.9"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.2"
@@ -73,7 +74,7 @@ explicit_package_bases = true
 
 # fastadmin and PyYAML ship no type information (no stubs dependency added).
 [[tool.mypy.overrides]]
-module = ["fastadmin", "fastadmin.*", "yaml"]
+module = ["fastadmin", "fastadmin.*", "yaml", "mcp", "mcp.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
