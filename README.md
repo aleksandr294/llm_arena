@@ -1,5 +1,7 @@
 # LLM Arena for Developers
 
+[![CI](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml/badge.svg)](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml)
+
 ## Summary
 
 LLM Arena is a backend platform for evaluating and comparing LLM providers
