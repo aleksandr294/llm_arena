@@ -34,6 +34,15 @@ class EvaluationRepository(BaseRepository[EvaluationResult]):
         inserted = await self.session.scalars(stmt)
         return len(inserted.all())
 
+    async def existing_evaluator_ids(self, result_id: uuid.UUID) -> set[str]:
+        """Evaluator ids that already have an outcome for the result."""
+        found = await self.session.scalars(
+            select(EvaluationResult.evaluator_id).where(
+                EvaluationResult.experiment_result_id == result_id
+            )
+        )
+        return set(found.all())
+
     async def get_input(self, result_id: uuid.UUID) -> EvaluationInput | None:
         """Read a result with its case's input and expected output and its
         experiment's frozen evaluator configuration."""

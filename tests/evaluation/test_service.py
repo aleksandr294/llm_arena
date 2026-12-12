@@ -338,6 +338,17 @@ async def test_judge_passes(session_factory: Factory) -> None:
     assert "r2" in prompt  # the response being judged (see _setup)
 
 
+async def test_duplicate_delivery_does_not_recall_the_judge(
+    session_factory: Factory,
+) -> None:
+    ids = await _make(session_factory, config=JUDGE_CONFIG)
+    llm = FakeLLM([response(text="PASS"), response(text="PASS")])
+    service = _judge_service(session_factory, llm)
+    assert await service.evaluate_result(ids[1]) == 1
+    assert await service.evaluate_result(ids[1]) == 0
+    assert len(llm.calls) == 1
+
+
 async def test_judge_fails(session_factory: Factory) -> None:
     ids = await _make(session_factory, config=JUDGE_CONFIG)
     llm = FakeLLM([response(text="FAIL: rude tone.")])
