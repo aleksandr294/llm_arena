@@ -102,6 +102,16 @@ schema name, so queries on `pg_stat_activity` can tell workers apart.
 - A test that queries `pg_stat_activity` must filter on
   `application_name = current_setting('application_name')`.
 
+## Spectre orchestrator
+
+`.spectre/devkit.yaml` tells the Spectre orchestrator which compose services
+(`postgres`, `rabbitmq`) to start and which command to run
+(`.venv/bin/pytest -q -n auto`), because its agent sandbox has no database.
+It mirrors the `tests` job of `.github/workflows/ci.yml`; when you change
+images, service names, users or the database name in `docker-compose.yml`,
+update `services`, `env` and `verify.env` there too (the database name must
+contain `test`).
+
 ## Real-provider tests
 
 Tests in `tests/llm/real/` call the real OpenAI and Anthropic APIs, cost
