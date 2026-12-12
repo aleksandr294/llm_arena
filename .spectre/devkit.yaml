@@ -1,0 +1,23 @@
+# How Spectre's orchestrator runs this repository's tests before it opens a
+# pull request. The agent itself has no network and no database; the
+# orchestrator starts the services below, runs the command in a jail and
+# only then publishes. Mirrors the `tests` job of .github/workflows/ci.yml.
+version: 1
+compose_file: docker-compose.yml
+# The two services the integration tests use (compose service names).
+services: [postgres, rabbitmq]
+# Random value per attempt; nothing secret is committed.
+secrets: [POSTGRES_PASSWORD, RABBITMQ_DEFAULT_PASS]
+# Values the compose file interpolates. The database name must contain
+# "test": the integration tests refuse any other (tests/helpers.py).
+env:
+  POSTGRES_USER: arena
+  POSTGRES_DB: arena_test
+  RABBITMQ_DEFAULT_USER: arena
+verify:
+  # The in-project virtualenv created by `poetry install` (poetry.toml).
+  # -n auto: conftest.py gives every xdist worker its own schema.
+  command: [.venv/bin/pytest, -q, -n, auto]
+  env:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB}
+    RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@127.0.0.1:5672/
