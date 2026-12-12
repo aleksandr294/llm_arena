@@ -8,6 +8,8 @@ no pull request does not start it. It only reads the repository
 (`permissions: contents: read`), needs no repository secrets, and does not
 build or publish images or deploy. Third-party actions are pinned to a full
 version tag, and a new push to the same pull request cancels the older run.
+The status of the latest run is shown by the CI badge at the top of the
+[README](../README.md).
 
 | Job (status check name) | What it runs | Blocks the merge |
 | ----------------------- | ------------ | ---------------- |
