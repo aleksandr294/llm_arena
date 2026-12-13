@@ -25,6 +25,7 @@ x-app-environment: &app-environment
   LLM_MEASURE_TTFT: ${LLM_MEASURE_TTFT:-false}
   # Path inside the container; mount the file read-only (see README).
   PRICING_FILE: ${PRICING_FILE:-}
+  CREDENTIALS_ENCRYPTION_KEYS: ${CREDENTIALS_ENCRYPTION_KEYS:-}
 
 x-app: &app
   build: .

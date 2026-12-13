@@ -399,3 +399,52 @@ def test_max_cases_per_dataset_default_and_minimum(
     monkeypatch.setenv("MAX_CASES_PER_DATASET", "0")
     with pytest.raises(ValidationError):
         SettingsSchema(_env_file=None)
+
+
+def _settings_with_keys(monkeypatch: MonkeyPatch, keys: str) -> SettingsSchema:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    monkeypatch.setenv("RABBITMQ_URL", MQ_URL)
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEYS", keys)
+    return SettingsSchema(_env_file=None)
+
+
+def test_credential_keys_single_and_several(monkeypatch: MonkeyPatch) -> None:
+    from cryptography.fernet import Fernet
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    one = _settings_with_keys(monkeypatch, key_a)
+    two = _settings_with_keys(monkeypatch, f" {key_b} , {key_a} ")
+
+    assert one.credentials_encryption_keys is not None
+    assert two.credentials_encryption_keys is not None
+    assert key_a not in repr(two) + two.model_dump_json()
+
+
+def test_credential_keys_blank_is_unset(monkeypatch: MonkeyPatch) -> None:
+    assert (
+        _settings_with_keys(monkeypatch, "  ").credentials_encryption_keys
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "keys",
+    ["not-a-valid-key-HOSTILEMARK", "{valid},", "{valid},bad-HOSTILEMARK"],
+)
+def test_invalid_credential_key_is_named_not_echoed(
+    monkeypatch: MonkeyPatch, keys: str
+) -> None:
+    from cryptography.fernet import Fernet
+
+    valid = Fernet.generate_key().decode()
+    keys = keys.replace("{valid}", valid)
+
+    with pytest.raises(ValidationError) as exc:
+        _settings_with_keys(monkeypatch, keys)
+
+    message = str(exc.value)
+    assert "credentials_encryption_keys" in message
+    assert "HOSTILEMARK" not in message
+    assert valid not in message
