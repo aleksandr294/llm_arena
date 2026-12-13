@@ -278,6 +278,12 @@ class EvaluationService:
                     "EvaluationService needs an llm_service to evaluate an "
                     "llm_judge entry"
                 )
+            # Paid judge calls must not repeat on duplicate delivery or a
+            # repeated backfill: only judges without a stored outcome run.
+            existing = await EvaluationRepository(
+                session
+            ).existing_evaluator_ids(result_id)
+            judge_entries = [e for e in judge_entries if e.id not in existing]
             rows = [
                 self._row(
                     data, entry, self._evaluate_deterministic(entry, data)

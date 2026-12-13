@@ -1,0 +1,3 @@
+- [x] Add `EvaluationRepository.existing_evaluator_ids`
+- [x] Filter judge entries in `evaluate_result`
+- [x] Test duplicate delivery makes no second judge call
