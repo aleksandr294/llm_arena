@@ -113,6 +113,11 @@ class SettingsSchema(BaseSettings):
     # means unset; no prices are shipped.
     pricing_file: str | None = None
 
+    # Comma-separated hosts that may use plain http and resolve to
+    # loopback/private addresses when registering MCP servers (development
+    # only). Empty by default: MCP URLs must be https to public hosts.
+    mcp_dev_http_hosts: str = ""
+
     @field_validator("jwt_secret_key")
     @classmethod
     def _jwt_secret_is_strong(cls, value: SecretStr) -> SecretStr:
