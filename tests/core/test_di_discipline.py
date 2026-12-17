@@ -32,6 +32,8 @@ _ENTRY_POINTS = {
     # Taskiq task functions: the task entry point opens the session scope
     "components/experiments/tasks.py",
     "components/evaluation/tasks.py",
+    # process-wide limiter shared by both task modules
+    "components/third_party/llm/dependencies.py",
     # fastadmin handlers: the panel's entry points open their own scope
     "admin/users/admin.py",
     "admin/organizations/admin.py",

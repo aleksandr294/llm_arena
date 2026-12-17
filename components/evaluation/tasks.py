@@ -16,7 +16,7 @@ from components.core.config import get_settings
 from components.core.database import session_scope
 from components.evaluation.dependencies import build_evaluation_service
 from components.evaluation.service import EvaluationService
-from components.third_party.llm.limiter import get_provider_limiter
+from components.third_party.llm.dependencies import get_provider_limiter
 from components.third_party.llm.service import LLMService
 from taskiq_app import broker, ensure_broker_started
 

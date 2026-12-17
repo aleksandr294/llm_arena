@@ -14,7 +14,7 @@ from components.core.config import get_settings
 from components.core.database import session_scope
 from components.evaluation import tasks as evaluation_tasks
 from components.experiments.runner import ExperimentRunner
-from components.third_party.llm.limiter import get_provider_limiter
+from components.third_party.llm.dependencies import get_provider_limiter
 from components.third_party.llm.service import LLMService
 from taskiq_app import broker, ensure_broker_started
 
