@@ -1,0 +1,3 @@
+# Design
+
+`ProviderLimiter.slot(provider)` returns an `asyncio.Semaphore` (async context manager) created lazily per provider, sized by `llm_max_concurrency`. The limiter is process-local, like the previous runner semaphores. `get_provider_limiter()` is an `lru_cache` factory used only at entry points (both tasks modules). `ExperimentRunner` keeps its `max_concurrency` argument and builds a private limiter when none is injected. `EvaluationService` without a limiter is unbounded (API-side/backfill use never calls the judge). No deadlock: the runner releases its slot before enqueuing evaluation, and a judge call never holds a slot while waiting for another.
