@@ -1,6 +1,7 @@
 # LLM Arena for Developers
 
-[![CI](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml/badge.svg)](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml)
+[![CI](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://raw.githubusercontent.com/aleksandr294/llm_arena/badges/coverage.svg)](docs/ci.md#test-coverage-badge)
 
 ## Summary
 

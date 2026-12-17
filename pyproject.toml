@@ -34,6 +34,7 @@ mypy = "^2.4"
 pre-commit = "^4.7"
 pip-audit = "^2.10.1"
 pytest-xdist = "^3.8.0"
+pytest-cov = "^7.0"
 pyyaml = "^6.0"
 
 [build-system]
@@ -84,3 +85,9 @@ markers = [
     "integration: needs running PostgreSQL/RabbitMQ",
     "real_provider: calls real LLM provider APIs (opt-in, costs money)",
 ]
+
+[tool.coverage.run]
+# Measured only when pytest runs with --cov (CI does); pytest-cov combines
+# the data of the pytest-xdist workers itself.
+source = ["components", "api", "admin"]
+branch = true
