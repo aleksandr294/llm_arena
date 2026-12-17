@@ -62,7 +62,7 @@ The system SHALL accept a prompt, an optional system prompt, an optional tempera
 - **THEN** the system applies a documented fallback and the response reports the effective maximum output length used
 
 ### Requirement: Normalized errors
-The system SHALL convert provider failures into one error type carrying a kind (timeout, rate_limit, authentication, invalid_request, server_error, malformed_response or unknown), the provider name, a retryable flag and, when available, the provider request id and retry-after delay.
+The system SHALL convert provider failures into one error type carrying a kind (timeout, rate_limit, authentication, invalid_request, server_error, malformed_response, connection or unknown), the provider name, a retryable flag and, when available, the provider request id and retry-after delay. A retry-after value that is not a finite non-negative number SHALL be treated as absent.
 
 #### Scenario: Rate limited
 - **WHEN** the provider answers with a rate-limit error
@@ -80,6 +80,14 @@ The system SHALL convert provider failures into one error type carrying a kind (
 - **WHEN** the provider returns a response with no usable text content
 - **THEN** the error kind is malformed_response
 
+#### Scenario: Connection failure
+- **WHEN** the connection to the provider cannot be established or is dropped
+- **THEN** the error kind is connection and it is marked retryable
+
+#### Scenario: Infinite retry-after
+- **WHEN** the provider sends a retry-after header of inf or nan
+- **THEN** the error carries no retry-after delay
+
 ### Requirement: Secure API key handling
 The system SHALL read provider API keys only from configuration, SHALL fail with a clear error when the key for the chosen provider is not configured, and SHALL NOT write API keys or prompt and response content to logs or error messages.
 
@@ -90,3 +98,51 @@ The system SHALL read provider API keys only from configuration, SHALL fail with
 #### Scenario: Key not exposed
 - **WHEN** settings are printed or a provider error is raised
 - **THEN** the API key does not appear in the output
+
+### Requirement: Temperature reaches the provider
+The system SHALL deliver a requested temperature to the provider with the value the caller gave, through every adapter, without the call being rejected by the provider's client library.
+
+#### Scenario: Temperature requested from Anthropic
+- **WHEN** a request with a temperature is sent to an Anthropic model
+- **THEN** the call is made without a client-side error and the provider receives that temperature in the request
+
+#### Scenario: Temperature omitted
+- **WHEN** a request without a temperature is sent to an Anthropic model
+- **THEN** no temperature is sent and the provider's default applies
+
+#### Scenario: Call arguments match the client library
+- **WHEN** an adapter builds a provider call for a request with every optional parameter set
+- **THEN** every named argument it passes is accepted by the installed client library's method signature
+
+### Requirement: Usage kept when no text is returned
+The system SHALL keep the finish reason and the provider-reported token usage on the malformed_response error raised for an empty completion, and the experiment result SHALL store them when present.
+
+#### Scenario: Reasoning model exhausts max tokens
+- **WHEN** a model returns empty content with finish reason length and reports usage
+- **THEN** the failed result stores the finish reason and the reported token counts
+
+#### Scenario: Usage not reported
+- **WHEN** the provider reports no usage for an empty completion
+- **THEN** the stored token counts are unknown, not zero
+
+### Requirement: Cached input tokens are counted
+The system SHALL report Anthropic input tokens as the sum of regular, cache creation and cache read input tokens when the provider reports them, and as the regular count alone otherwise.
+
+#### Scenario: Cache read present
+- **WHEN** Anthropic reports 10 input tokens and 90 cache read tokens
+- **THEN** the normalized input token count is 100
+
+### Requirement: Optional time to first token
+The system SHALL, when streaming measurement is enabled, return the elapsed milliseconds from sending the request to the first non-empty text chunk on the normalized response, and SHALL leave it unknown when streaming is disabled or no text chunk arrived. The text, finish reason, usage and request id SHALL be identical to the non-streaming result.
+
+#### Scenario: Streaming enabled
+- **WHEN** a request completes with streaming measurement on
+- **THEN** the response has a non-negative time to first token that is not greater than the latency
+
+#### Scenario: Streaming disabled
+- **WHEN** a request completes with streaming measurement off
+- **THEN** the time to first token is unknown
+
+#### Scenario: Stream fails midway
+- **WHEN** the stream is dropped after the first chunk
+- **THEN** the error is normalized like any other provider failure and no partial text is returned
