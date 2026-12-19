@@ -28,6 +28,134 @@ metric a provider did not report is stored as unknown, not as zero.
 `CLAUDE.md` holds the architecture rules and conventions that contributors
 (human or agent) follow.
 
+## Examples: before → after
+
+Three short cases that show what the platform does. All inputs are
+synthetic (no real emails, addresses or keys).
+
+> **Status of the results.** Model answers, latencies and costs may only be
+> copied here from a real run, with the model name and the run date next to
+> them. This section was written without provider access, so every result
+> field below is marked **not yet recorded** instead of showing made-up
+> numbers. To fill it in, run the experiment with the commands in
+> [Experiments API](docs/experiments-api.md) and paste the stored values
+> together with the model and date.
+
+### Example 1. One question, two models, each judged
+
+**Situation.** You must choose a model for a support bot that answers a
+simple factual question. Before: you paste the question into two chat
+windows and compare by eye. After: both answers are stored per case and
+judged by the same deterministic check.
+
+**Input.** One dataset case, two targets (one OpenAI, one Anthropic model)
+and two evaluators:
+
+- question: `What is the capital of France? Answer in one word.`
+- `exact_match` against `Paris` (case-insensitive);
+- `not_contains` with `["sorry"]`.
+
+**What the system answers.** For each model one stored result with its text,
+the verdict of every evaluator and the reason for it.
+
+| Model (date of run) | Answer | `exact_match` | `not_contains` | Explanation |
+| --- | --- | --- | --- | --- |
+| _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ |
+| _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ |
+
+**Why it matters.** The verdict comes from a fixed rule, not from opinion,
+so the same answer always gets the same score, and the stored evaluator
+config explains how the score was produced.
+
+<details>
+<summary>Raw JSON (request)</summary>
+
+```json
+{"evaluators": [
+  {"id": "exact", "type": "exact_match", "case_sensitive": false},
+  {"id": "no_apology", "type": "not_contains", "values": ["sorry"]}
+]}
+```
+
+Stored results: `GET /api/v1/experiments/<experiment_id>/results`.
+The response JSON of a real run goes here, with model and date.
+
+</details>
+
+### Example 2. Quality / speed / cost and which model to pick
+
+**Situation.** Two models both answer the whole dataset. Before: "model A
+felt better". After: one comparison table.
+
+**Input.** The finished experiment from Example 1 extended to the whole
+dataset, plus a pricing file (see [Metrics API](docs/metrics-api.md)).
+
+**What the system answers.** A per-model summary: pass rate of the
+evaluators, latency, token usage, error rate and **estimated** cost.
+
+| Model (date of run) | Quality (pass rate) | Speed (latency) | Cost (**estimated**) |
+| --- | --- | --- | --- |
+| _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ |
+| _not yet recorded_ | _not yet recorded_ | _not yet recorded_ | _not yet recorded_ |
+
+Verdict (written from the real table once it exists): which model to choose
+for quality-critical answers, which one when speed or price matters more.
+
+**Why it matters.** Tokens and latency are measured; cost is only an
+estimate computed from the pricing version you supplied, and the version is
+stored with it. A metric the provider did not report is shown as unknown,
+not as zero.
+
+<details>
+<summary>Raw JSON (request)</summary>
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  localhost:8000/api/v1/experiments/<experiment_id>/metrics
+```
+
+The response of a real run goes here, with model and date.
+
+</details>
+
+### Example 3. A model fails, the rest is kept, the failed case is retried
+
+**Situation.** During a run one provider returns an error (for example a
+rate limit or a timeout) on some cases. Before: the whole batch is rerun.
+After: only the failed cases are rerun.
+
+**Input.** A running experiment, then
+`POST /api/v1/experiments/<experiment_id>/retry-failed`.
+
+**What the system answers.**
+
+1. The experiment ends as `partially_failed`. Succeeded results keep their
+   text and metrics; the failed ones are stored with an explicit error.
+2. `retry-failed` moves only the failed results back to `pending` and
+   returns `{"experiment": {...}, "enqueued": N}`, where `N` is the number
+   of failed results. Succeeded results are not touched.
+
+Observed counts and error text of a real run: _not yet recorded_.
+
+**Why it matters.** One flaky provider call does not cost you the other
+results or a full rerun, and a failure is reported, not hidden.
+`enqueued` only means the tasks were submitted: check `status_counts`
+to see that they actually ran.
+
+<details>
+<summary>Raw JSON (request)</summary>
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  'localhost:8000/api/v1/experiments/<experiment_id>/results?status=failed'
+curl -H "Authorization: Bearer $TOKEN" -X POST \
+  localhost:8000/api/v1/experiments/<experiment_id>/retry-failed
+```
+
+The responses of a real run go here, with model and date.
+
+</details>
+
 ## Technical Stack
 
 Versions come from `pyproject.toml`, `poetry.lock`, the `Dockerfile` and
