@@ -3,6 +3,76 @@
 [![CI](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml?query=branch%3Amain)
 [![Coverage](https://raw.githubusercontent.com/aleksandr294/llm_arena/badges/coverage.svg)](docs/ci.md#test-coverage-badge)
 
+## In one sentence
+
+LLM Arena is a tool that gives several AI models the same set of tasks,
+checks their answers in the same way, and shows which model answers better,
+faster and cheaper.
+
+## The problem
+
+There are many AI models, and each company says its own is the best. To
+choose one for your product you need a fair comparison, but asking each model
+a few questions by hand is slow, hard to repeat and easy to get wrong.
+
+## What it does
+
+- Stores your list of tasks (questions with the expected answers).
+- Sends every task to the AI models you pick (OpenAI and Anthropic today).
+- Checks each answer with simple rules, and optionally with another AI model
+  acting as a judge.
+- Compares the models on answer quality, speed, amount of text processed,
+  estimated cost and how often they fail, and lets you export the results as
+  JSON or CSV.
+- Keeps every answer, so one failed task does not lose the others, and failed
+  tasks can be run again on their own.
+
+## Who it is useful for
+
+Teams that build products on top of AI models and need to pick or switch a
+model with evidence: developers, analysts and product owners.
+
+## Think of it as an exam for AI models
+
+Every student (model) gets the same exam questions (tasks) and is marked with
+the same criteria. At the end you get a results table: who answered best,
+who was fastest and who was cheapest.
+
+## How it works
+
+1. **Prepare the tasks.** You create a set of tasks, each with the expected
+   answer or the rules a good answer must follow.
+2. **Run the experiment.** You choose the models; the platform sends each
+   task to each of them in the background.
+3. **Check the answers.** Each answer is marked against your rules.
+4. **Compare.** You get a comparison of quality, speed, size and estimated
+   cost per model.
+
+```mermaid
+flowchart LR
+    A["Set of tasks<br/>(the exam questions)"] --> B["Several AI models<br/>answer the same tasks"]
+    B --> C["Checking the answers<br/>(the marking)"]
+    C --> D["Comparison table:<br/>quality, speed, cost"]
+```
+
+## Mini glossary
+
+- **Model (LLM):** an AI program, such as those behind chat assistants, that
+  writes an answer to a text question.
+- **Dataset:** your set of tasks, each with its expected answer or rules.
+- **Experiment:** one run of a dataset against the chosen models with fixed
+  settings.
+- **Evaluator:** a checker that marks an answer as passed or failed, for
+  example "contains this word" or "is valid JSON".
+- **Latency:** how long a model takes to answer.
+- **Tokens:** the small pieces of text a model reads and writes. Providers
+  count and charge by them; if a provider does not report them, they are shown
+  as unknown, not zero.
+
+## For developers
+
+Everything below is technical: setup, architecture, commands and workflow.
+
 ## Summary
 
 LLM Arena is a backend platform for evaluating and comparing LLM providers
