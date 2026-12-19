@@ -678,7 +678,7 @@ async def test_oversized_prompt_rejected_without_loading_case_text(
         "components.datasets.repository.TestCaseRepository.list_page", _boom
     )
     data = create_data(dataset_id, ("m1",))
-    data.prompt_template = "{input}" * 50_000 + "{expected_output}" * 100
+    data.prompt_template = "{input}" * 80_000
     async with session_factory() as s:
         with pytest.raises(ExperimentValidationError):
             await _service(s).create(owner, data)
