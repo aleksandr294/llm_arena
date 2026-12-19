@@ -50,6 +50,7 @@ from components.third_party.llm.exceptions import (
     ProviderNotConfiguredError,
     UnsupportedProviderError,
 )
+from components.third_party.llm.limiter import ProviderLimiter
 from components.third_party.llm.schemas import (
     LLMResponseSchema,
     ModelTargetSchema,
@@ -164,6 +165,7 @@ class ExperimentRunner:
         on_succeeded: OnSucceeded | None = None,
         max_response_chars: int = DEFAULT_MAX_STORED_RESPONSE_CHARS,
         pricing_file: str | None = None,
+        limiter: ProviderLimiter | None = None,
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least 1")
@@ -179,14 +181,10 @@ class ExperimentRunner:
         self._jitter = jitter
         self._on_succeeded = on_succeeded
         # Process-local, one per provider; bounds requests, not backoff.
-        self._semaphores: dict[str, asyncio.Semaphore] = {}
-
-    def _semaphore(self, provider: str) -> asyncio.Semaphore:
-        semaphore = self._semaphores.get(provider)
-        if semaphore is None:
-            semaphore = asyncio.Semaphore(self._max_concurrency)
-            self._semaphores[provider] = semaphore
-        return semaphore
+        # Injected so judge calls can share it.
+        self._limiter = (
+            ProviderLimiter(max_concurrency) if limiter is None else limiter
+        )
 
     async def run(self, result_id: uuid.UUID) -> None:
         """Execute one result; a no-op when it is owned or finished.
@@ -200,7 +198,7 @@ class ExperimentRunner:
         claim: _Claim | None = None
         progress = _Progress(0)
         try:
-            async with self._semaphore(provider):
+            async with self._limiter.slot(provider):
                 claim = await self._claim(result_id)
                 if claim is None:
                     return
