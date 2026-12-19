@@ -8,7 +8,6 @@ from components.core.access import require_organization
 from components.core.database import commit, on_commit
 from components.core.schemas import Principal
 from components.datasets.exceptions import DatasetNotFoundError
-from components.datasets.models import TestCase
 from components.datasets.repository import (
     DatasetRepository,
     TestCaseRepository,
@@ -30,7 +29,7 @@ from components.experiments.utils import (
     MAX_RENDERED_PROMPT_CHARS,
     MAX_TOTAL_RENDERED_CHARS,
     render_prompt,
-    rendered_length,
+    rendered_length_from_sizes,
 )
 from components.third_party.llm.exceptions import (
     ProviderNotConfiguredError,
@@ -39,6 +38,8 @@ from components.third_party.llm.exceptions import (
 from components.third_party.llm.service import LLMService
 
 MAX_RESULTS = 10_000
+# Cases loaded and rendered per step while creating an experiment.
+CASE_BATCH_SIZE = 500
 
 # Port for the task layer: receives the ids of results to execute. Kept as a
 # plain callable so the service never imports Taskiq.
@@ -92,18 +93,20 @@ class ExperimentService:
 
     @staticmethod
     def _check_rendered_sizes(
-        template: str, cases: Sequence[TestCase], target_count: int
+        template: str,
+        sizes: Sequence[tuple[int, int, int]],
+        target_count: int,
     ) -> None:
         """Reject before rendering anything when a prompt, or all of them
         together, would be too large to store."""
         total = 0
-        for case in cases:
-            size = rendered_length(template, case.input, case.expected_output)
+        for position, input_len, expected_len in sizes:
+            size = rendered_length_from_sizes(template, input_len, expected_len)
             if size > MAX_RENDERED_PROMPT_CHARS:
                 raise ExperimentValidationError(
                     "prompt_template",
                     f"rendered prompt would exceed {MAX_RENDERED_PROMPT_CHARS} "
-                    f"characters (case at position {case.position})",
+                    f"characters (case at position {position})",
                 )
             total += size * target_count
         if total > MAX_TOTAL_RENDERED_CHARS:
@@ -138,8 +141,8 @@ class ExperimentService:
                 "config.targets",
                 f"experiment would create more than {MAX_RESULTS} results",
             )
-        cases, _ = await self.cases.list_page(data.dataset_id, case_count, 0)
-        self._check_rendered_sizes(data.prompt_template, cases, len(targets))
+        sizes = await self.cases.list_sizes(data.dataset_id)
+        self._check_rendered_sizes(data.prompt_template, sizes, len(targets))
         experiment = Experiment(
             name=data.name,
             dataset_id=data.dataset_id,
@@ -153,22 +156,32 @@ class ExperimentService:
             evaluator_config=data.evaluator_config.model_dump(mode="json"),
         )
         await self.experiments.add(experiment)
-        await self.results.add_many(
-            [
-                ExperimentResult(
-                    experiment_id=experiment.id,
-                    test_case_id=case.id,
-                    case_position=case.position,
-                    provider=target.provider.value,
-                    model=target.model,
-                    rendered_prompt=render_prompt(
-                        data.prompt_template, case.input, case.expected_output
-                    ),
-                )
-                for case in cases
-                for target in targets
-            ]
-        )
+        # Batches bound memory: only one slice of case text is alive at a
+        # time (the dataset lock keeps the case set stable meanwhile).
+        for offset in range(0, case_count, CASE_BATCH_SIZE):
+            cases, _ = await self.cases.list_page(
+                data.dataset_id, CASE_BATCH_SIZE, offset
+            )
+            await self.results.add_many(
+                [
+                    ExperimentResult(
+                        experiment_id=experiment.id,
+                        test_case_id=case.id,
+                        case_position=case.position,
+                        provider=target.provider.value,
+                        model=target.model,
+                        rendered_prompt=render_prompt(
+                            data.prompt_template,
+                            case.input,
+                            case.expected_output,
+                        ),
+                    )
+                    for case in cases
+                    for target in targets
+                ]
+            )
+            for case in cases:
+                self.session.expunge(case)
         await self.session.refresh(experiment)
         return experiment
 
