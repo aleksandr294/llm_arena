@@ -16,6 +16,7 @@ from components.core.config import get_settings
 from components.core.database import session_scope
 from components.evaluation.dependencies import build_evaluation_service
 from components.evaluation.service import EvaluationService
+from components.third_party.llm.dependencies import build_provider_limiter
 from components.third_party.llm.service import LLMService
 from taskiq_app import broker, ensure_broker_started
 
@@ -25,8 +26,11 @@ EVALUATE_RESULT_TASK = "evaluation.evaluate_result"
 @lru_cache
 def get_evaluation_service() -> EvaluationService:
     """One service per process, mirroring experiments' ``get_runner()``."""
+    settings = get_settings()
     return build_evaluation_service(
-        scope=session_scope, llm_service=LLMService(get_settings())
+        scope=session_scope,
+        llm_service=LLMService(settings),
+        limiter=build_provider_limiter(settings.llm_max_concurrency),
     )
 
 
