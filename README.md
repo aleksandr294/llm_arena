@@ -194,10 +194,27 @@ the database first (for the compose database from the host, use the
   [Interactive API documentation](docs/api-documentation.md)); sign in with
   `POST /api/v1/auth/login` using the superadmin you created.
 
+### Demo
+
+With the API and the worker running (and a provider key in `.env`), one
+command runs a 4-question quiz on two cheap models through the public API and
+prints progress and a result table:
+
+```bash
+export DEMO_EMAIL=you@example.com DEMO_PASSWORD=...   # an existing user
+make demo            # warns about cost and asks first; ARGS=--yes skips it
+```
+
+`DEMO_API_URL` (default `http://127.0.0.1:8000`) points elsewhere. It sends 8
+short paid requests (`gpt-4o-mini`, `claude-haiku-4-5`; change with
+`--openai-model` / `--anthropic-model`). A missing login, an unreachable API
+or a missing provider key is explained in plain words.
+
 ## Commands
 
 | task | command |
 | --- | --- |
+| Demo (needs API, worker, keys; paid) | `make demo` |
 | Run the API | `python main.py API` |
 | Run the worker | `taskiq worker taskiq_app:broker --fs-discover --tasks-pattern "components/*/tasks.py"` |
 | Start PostgreSQL and RabbitMQ | `docker compose up -d postgres rabbitmq` |
