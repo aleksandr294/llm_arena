@@ -663,3 +663,53 @@ async def test_delete_by_staff_owner_admin_and_superadmin(
             await s.commit()
         async with session_factory() as s:
             assert await s.get(Experiment, experiment_id) is None
+
+
+async def test_oversized_prompt_rejected_without_loading_case_text(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await seed_principal(session_factory)
+    dataset_id = await make_dataset(session_factory, cases=2, owner=owner)
+
+    async def _boom(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("case text must not be loaded")
+
+    monkeypatch.setattr(
+        "components.datasets.repository.TestCaseRepository.list_page", _boom
+    )
+    data = create_data(dataset_id, ("m1",))
+    data.prompt_template = "{input}" * 50_000 + "{expected_output}" * 100
+    async with session_factory() as s:
+        with pytest.raises(ExperimentValidationError):
+            await _service(s).create(owner, data)
+
+
+async def test_batched_rendering_matches_single_batch(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await seed_principal(session_factory)
+    dataset_id = await make_dataset(session_factory, cases=5, owner=owner)
+
+    async def _prompts(batch: int) -> list[tuple[int, str, str]]:
+        monkeypatch.setattr(
+            "components.experiments.service.CASE_BATCH_SIZE", batch
+        )
+        async with session_factory() as s:
+            experiment = await _service(s).create(
+                owner, create_data(dataset_id, ("m1", "m2"))
+            )
+            await s.commit()
+            rows = await s.scalars(
+                select(ExperimentResult)
+                .where(ExperimentResult.experiment_id == experiment.id)
+                .order_by(
+                    ExperimentResult.case_position, ExperimentResult.model
+                )
+            )
+            return [
+                (r.case_position, r.model, r.rendered_prompt)
+                for r in rows.all()
+            ]
+
+    assert await _prompts(2) == await _prompts(500)
+    assert len(await _prompts(2)) == 10
