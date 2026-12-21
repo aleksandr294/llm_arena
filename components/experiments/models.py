@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from components.core.database import Base
 
@@ -24,6 +24,7 @@ from components.core.database import Base
 # ``experiments.tasks``), or SQLAlchemy cannot resolve them on flush.
 from components.datasets import models as _datasets_models  # noqa: F401
 from components.experiments.enums import ExperimentStatus, ResultStatus
+from components.organizations.models import Organization
 
 
 class Experiment(Base):
@@ -48,6 +49,7 @@ class Experiment(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT")
     )
+    organization: Mapped[Organization] = relationship()
     # NULL for experiments that predate ownership (legacy rows).
     owner_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), default=None

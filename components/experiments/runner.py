@@ -44,7 +44,6 @@ from components.experiments.repository import (
     finalize_experiment,
 )
 from components.experiments.schemas import ExperimentConfigSchema
-from components.organizations.models import Organization
 from components.third_party.llm.enums import LLMErrorKind, ProviderName
 from components.third_party.llm.exceptions import (
     LLMProviderError,
@@ -244,10 +243,8 @@ class ExperimentRunner:
             if experiment is None:  # cannot happen: FK cascade
                 await rollback(session)
                 return None
-            organization = await session.get(
-                Organization, experiment.organization_id
-            )
-            if organization is None or not organization.is_active:
+            organization = await experiment.awaitable_attrs.organization
+            if not organization.is_active:
                 # Rolling back also undoes the claim and its attempt, so
                 # no provider call is made on the platform's keys for a
                 # deactivated organization.
