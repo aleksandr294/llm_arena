@@ -1,7 +1,7 @@
 """Pure tests of the rendered prompt size bounds (no database)."""
 
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -22,7 +22,10 @@ def _case(input_text: str, expected: str | None = None, position: int = 1):  # t
 
 
 def _check(template: str, cases: list[Any], targets: int = 1) -> None:
-    ExperimentService._check_rendered_sizes(template, cast(Any, cases), targets)
+    sizes = [
+        (c.position, len(c.input), len(c.expected_output or "")) for c in cases
+    ]
+    ExperimentService._check_rendered_sizes(template, sizes, targets)
 
 
 @pytest.mark.parametrize(
