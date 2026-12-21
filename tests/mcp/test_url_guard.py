@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from components.core.config import SettingsSchema
@@ -7,12 +9,13 @@ from components.third_party.mcp.exceptions import (
     McpUrlRejectedError,
 )
 from components.third_party.mcp.url_guard import (
+    Resolver,
     parse_dev_http_hosts,
     validate_mcp_url,
 )
 
 
-def fixed(*addresses: str):
+def fixed(*addresses: str) -> Resolver:
     async def resolver(host: str, port: int) -> list[str]:
         return list(addresses)
 
@@ -23,7 +26,9 @@ async def failing(host: str, port: int) -> list[str]:
     raise OSError("secret-internal-dns.corp NXDOMAIN")
 
 
-async def reason(url: str, resolver=None, **kwargs) -> UrlRejectionReason:
+async def reason(
+    url: str, resolver: Resolver | None = None, **kwargs: Any
+) -> UrlRejectionReason:
     with pytest.raises(McpUrlRejectedError) as info:
         await validate_mcp_url(
             url, resolver=resolver or fixed("93.184.216.34"), **kwargs
@@ -109,7 +114,7 @@ async def test_one_bad_address_among_public_ones_rejects() -> None:
         "https://127.1/",
     ],
 )
-async def test_literal_hosts_are_checked_by_resolved_address(url) -> None:
+async def test_literal_hosts_are_checked_by_resolved_address(url: str) -> None:
     import ipaddress
     import socket
 
