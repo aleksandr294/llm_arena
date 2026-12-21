@@ -1051,3 +1051,21 @@ async def test_both_outcome_writes_failing_is_logged_and_raised(
     assert MARK not in caplog.text and "secret-statement" not in caplog.text
     # Left running: the Taskiq failure and the lease reclaim take over.
     assert (await _row(session_factory, result_id)).status == "running"
+
+
+async def test_inactive_organization_makes_no_provider_call(
+    session_factory: Factory,
+) -> None:
+    experiment_id = await make_experiment(session_factory, cases=1, start=True)
+    (result_id,) = await _ids(
+        session_factory, experiment_id, ResultStatus.PENDING
+    )
+    async with session_factory() as s:
+        await s.execute(text("update organizations set is_active = false"))
+        await s.commit()
+    llm = FakeLLM()
+    await _runner(session_factory, llm).run(result_id)
+    assert llm.calls == []
+    row = await _row(session_factory, result_id)
+    assert row.status == ResultStatus.PENDING.value
+    assert row.attempts == 0

@@ -241,6 +241,14 @@ class ExperimentRunner:
             if experiment is None:  # cannot happen: FK cascade
                 await rollback(session)
                 return None
+            organization = await experiment.awaitable_attrs.organization
+            if not organization.is_active:
+                # Rolling back also undoes the claim and its attempt, so
+                # no provider call is made on the platform's keys for a
+                # deactivated organization.
+                await rollback(session)
+                logger.info("result %s skipped (inactive)", result_id)
+                return None
             if claimed.started_at is None:  # the claim always sets it
                 raise RuntimeError(
                     f"claimed result {result_id} has no started_at"
