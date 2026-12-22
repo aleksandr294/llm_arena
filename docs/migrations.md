@@ -39,6 +39,7 @@ pulling a change that adds a revision.
 | `0008` | Auth hardening: `users.tokens_valid_after`, index `ix_refresh_tokens_expires_at`, table `auth_throttle` (tech-debt-auth-hardening) | Drops them; no result data is touched |
 | `0009` | Index `ix_experiment_results_export_order` (tech-debt-experiment-pipeline) | Drops the index |
 | `0010` | Indexes `ix_experiments_dataset_id` and `ix_experiment_results_test_case_id` | Drops the indexes; no data change |
+| `0011` | Table `mcp_servers` (add-mcp-server-model); follows `0009` | Drops the table and every stored MCP server definition |
 
 `0009` follows `0010` (`0010` reached `main` first); `0008` arrives with
 its own change. Revision ids are labels, not the order: `alembic history`
