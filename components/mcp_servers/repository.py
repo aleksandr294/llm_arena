@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from components.core.repository import BaseRepository
 from components.mcp_servers.models import McpServer
@@ -30,3 +30,34 @@ class McpServerRepository(BaseRepository[McpServer]):
             query.order_by(McpServer.name_lower, McpServer.id)
         )
         return result.all()
+
+    async def list_encrypted(self) -> Sequence[tuple[uuid.UUID, str]]:
+        """Id and token of every definition that has credentials, in every
+        scope and including inactive ones, ordered by id."""
+        result = await self.session.execute(
+            select(McpServer.id, McpServer.encrypted_credentials)
+            .where(McpServer.encrypted_credentials.is_not(None))
+            .order_by(McpServer.id)
+        )
+        # The WHERE clause excludes NULL tokens.
+        return [(row[0], row[1]) for row in result.all() if row[1] is not None]
+
+    async def replace_token(
+        self, server_id: uuid.UUID, old_token: str, new_token: str
+    ) -> bool:
+        """Swap the token only if it is still ``old_token`` (a concurrent
+        update wins), leaving ``updated_at`` alone: re-encryption is not an
+        edit of the definition. False when the row changed meanwhile."""
+        result = await self.session.execute(
+            update(McpServer)
+            .where(
+                McpServer.id == server_id,
+                McpServer.encrypted_credentials == old_token,
+            )
+            .values(
+                encrypted_credentials=new_token,
+                updated_at=McpServer.updated_at,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return bool(getattr(result, "rowcount", 0))

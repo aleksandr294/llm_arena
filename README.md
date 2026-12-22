@@ -211,6 +211,7 @@ the database first (for the compose database from the host, use the
 | New migration | `alembic revision --autogenerate -m "message"` (review it before applying; register each component's `models` in `migrations/env.py`) |
 | Roll back one step | `alembic downgrade -1` or to a revision such as `alembic downgrade 0005`; downgrades can delete data, see [Migrations](docs/migrations.md) |
 | Create the first superadmin | `python cli.py create-superadmin --email <email>` |
+| Re-encrypt stored credentials after adding a key | `python cli.py rotate-credentials` (see [MCP servers](docs/mcp-servers.md#rotation)) |
 | All tests | `pytest` (integration tests drop and create tables, so `DATABASE_URL` must point at a scratch PostgreSQL database whose name contains `test`; they refuse to run otherwise, see [Testing](docs/testing.md)) |
 | Tests without a database | `pytest -m "not integration"` |
 | Lint | `ruff check .` |

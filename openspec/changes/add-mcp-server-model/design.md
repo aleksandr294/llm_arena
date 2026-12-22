@@ -23,8 +23,6 @@ and access rules, and card 11 stores compressor credentials the same way.
 **Non-Goals:**
 - Access control: the service takes an explicit scope (organization id or
   external) and trusts the caller. Card 4 decides who may pass which scope.
-- Re-encrypting existing rows during rotation. This change provides the
-  primitive but no CLI command for it.
 - Resolving and checking the addresses a URL points to (card 2).
 
 ## Decisions
@@ -127,11 +125,16 @@ decrypt.
 ## Risks / Trade-offs
 
 - **All credentials lost with the key.** If the encryption key is lost,
-  every stored credential is lost. → Document key backup in
-  `docs/security.md`. Rotation keeps old keys until rows are re-encrypted.
-- **No re-encryption command.** Rows stay readable only while the old key is
-  in the list. → Card 4 or a follow-up adds a CLI command that calls
-  `rotate`. Until then, operators keep the old key.
+  every stored credential is lost. → Document key backup and a recovery
+  procedure in `docs/mcp-servers.md`: the command lists the unreadable
+  definitions, and an update that supplies both `auth` and `secret_args`
+  replaces their credentials without decrypting the old ones.
+- **Re-encryption after rotation.** Rows stay readable only while the old
+  key is in the list. → `python cli.py rotate-credentials` calls
+  `McpServerService.rotate_credentials`, which re-encrypts every row in one
+  transaction with a compare-and-swap on the token (a concurrent update
+  wins) and leaves `updated_at` alone. Unreadable rows are reported, not
+  raised, and the command exits with 1 so the old key is kept.
 - **Usable as an exfiltration channel.** Free-form `additional_args` is shown
   to everyone who can read the definition, so users may still put secrets in
   it. → The API docs and the schema description say "not secret, use

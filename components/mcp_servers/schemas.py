@@ -243,3 +243,16 @@ class McpServerCredentialsSchema(BaseModel):
 
     secret: SecretStr | None = None
     secret_args: SecretArgs = Field(default_factory=lambda: Secret({}))
+
+
+class CredentialRotationSchema(BaseModel):
+    """Outcome of re-encrypting stored credentials under the first key.
+    ``unreadable`` lists the definitions no configured key decrypts: their
+    secrets must be supplied again (docs/mcp-servers.md, "Lost keys")."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rotated: int = 0
+    # Changed by a concurrent update meanwhile; already under the new key.
+    skipped: int = 0
+    unreadable: list[uuid.UUID] = Field(default_factory=list)

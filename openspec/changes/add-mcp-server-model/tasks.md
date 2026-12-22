@@ -94,7 +94,7 @@ Kan card: `xqgvzs9ds4wn` (feature label `MCP Tools`, card 1 of 12).
 ## 5. Docs and checks
 
 - [x] 5.1 Document the component and key management (generation, backup,
-  rotation and the fact that re-encryption is not automated yet) in a new
+  rotation) in a new
   `docs/mcp-servers.md` linked from `README.md`. In `docs/security.md`, add
   the accepted risk about keys in the process environment and a findings
   register entry if the review produces one. Verify with the doc pointer
@@ -102,6 +102,21 @@ Kan card: `xqgvzs9ds4wn` (feature label `MCP Tools`, card 1 of 12).
 - [x] 5.2 Run `pytest`, `ruff check` (including the `S` command from
   `docs/security.md`), `black --check`, `mypy`, `pip-audit` and
   `openspec validate add-mcp-server-model --strict`. Report real results.
+
+## 6. Review rework: re-encryption and lost keys
+
+- [x] 6.1 Add `McpServerRepository.list_encrypted` and `replace_token`
+  (compare-and-swap, `updated_at` kept), `McpServerService.rotate_credentials`
+  and the `python cli.py rotate-credentials` command. Verify with
+  `tests/mcp_servers/test_service.py` (all scopes and inactive rows move to
+  the first key, idempotent, unreadable rows reported and unchanged, no
+  cipher rejected, concurrent update wins) and `tests/mcp_servers/test_cli.py`
+  (output and exit codes).
+- [x] 6.2 Let an update that supplies both `auth` and `secret_args` skip
+  decrypting the stored credentials, so lost credentials can be replaced.
+  Verify with `test_lost_credentials_can_be_replaced`.
+- [x] 6.3 Document the rotation command and the lost-key recovery procedure
+  in `docs/mcp-servers.md`, the README command table and `docs/security.md`.
 
 ## Workflow follow-up
 

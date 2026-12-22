@@ -406,3 +406,138 @@ async def test_hostile_values_stored_unchanged(
     assert service.decrypt_credentials(read).secret_args.get_secret_value() == {
         "value": clean
     }
+
+
+def _two_keys() -> tuple[str, str]:
+    return Fernet.generate_key().decode(), Fernet.generate_key().decode()
+
+
+async def test_rotate_credentials_moves_rows_to_the_first_key(
+    db_session: AsyncSession,
+) -> None:
+    key_a, key_b = _two_keys()
+    old = McpServerService(db_session, CredentialCipher([key_a]))
+    org = await _org(db_session)
+    in_org = await old.create(org, None, _data())
+    external = await old.create(None, None, _data(name="External"))
+    inactive = await old.create(org, None, _data(name="Old"))
+    await old.deactivate(inactive.id)
+    plain = await old.create(
+        org, None, _data(name="Plain", auth={"type": "none"}, secret_args={})
+    )
+    before = {s.id: s.updated_at for s in (in_org, external, inactive)}
+
+    result = await McpServerService(
+        db_session, CredentialCipher([key_b, key_a])
+    ).rotate_credentials()
+
+    assert result.rotated == 3
+    assert result.skipped == 0 and result.unreadable == []
+    only_b = McpServerService(db_session, CredentialCipher([key_b]))
+    for server_id, updated_at in before.items():
+        server = await only_b.get(server_id)
+        await db_session.refresh(server)
+        secret = only_b.decrypt_credentials(server).secret
+        assert secret is not None and secret.get_secret_value() == SECRET
+        # Re-encryption is not an edit of the definition.
+        assert server.updated_at == updated_at
+    await db_session.refresh(plain)
+    assert plain.encrypted_credentials is None
+
+
+async def test_rotate_credentials_is_idempotent(
+    service: McpServerService,
+) -> None:
+    server = await service.create(None, None, _data())
+
+    assert (await service.rotate_credentials()).rotated == 1
+    assert (await service.rotate_credentials()).rotated == 1
+    await service.session.refresh(server)
+    secret = service.decrypt_credentials(server).secret
+    assert secret is not None and secret.get_secret_value() == SECRET
+
+
+async def test_rotate_credentials_reports_unreadable_rows(
+    db_session: AsyncSession,
+) -> None:
+    key_a, key_b = _two_keys()
+    lost = await McpServerService(db_session, CredentialCipher([key_a])).create(
+        None, None, _data(name="Lost")
+    )
+    kept = await McpServerService(db_session, CredentialCipher([key_b])).create(
+        None, None, _data(name="Kept")
+    )
+    lost_token = lost.encrypted_credentials
+
+    result = await McpServerService(
+        db_session, CredentialCipher([key_b])
+    ).rotate_credentials()
+
+    assert result.rotated == 1
+    assert result.unreadable == [lost.id]
+    assert SECRET not in repr(result) and str(key_a) not in repr(result)
+    await db_session.refresh(lost)
+    await db_session.refresh(kept)
+    # Left unchanged, so restoring key A later still recovers it.
+    assert lost.encrypted_credentials == lost_token
+    assert kept.encrypted_credentials is not None
+
+
+async def test_rotate_credentials_needs_a_cipher(
+    db_session: AsyncSession,
+) -> None:
+    with pytest.raises(CredentialEncryptionNotConfiguredError):
+        await McpServerService(db_session, None).rotate_credentials()
+
+
+async def test_replace_token_loses_to_a_concurrent_update(
+    service: McpServerService,
+) -> None:
+    server = await service.create(None, None, _data())
+    token = server.encrypted_credentials
+    assert token is not None
+    await service.update(
+        server.id,
+        McpServerUpdateSchema.model_validate(
+            {"auth": {"type": "bearer", "secret": "other-secret"}}
+        ),
+    )
+
+    assert not await service.servers.replace_token(server.id, token, "x")
+    await service.session.refresh(server)
+    assert server.encrypted_credentials not in (token, "x")
+
+
+async def test_lost_credentials_can_be_replaced(
+    db_session: AsyncSession,
+) -> None:
+    key_a, key_b = _two_keys()
+    server = await McpServerService(
+        db_session, CredentialCipher([key_a])
+    ).create(None, None, _data())
+    recovered = McpServerService(db_session, CredentialCipher([key_b]))
+
+    # Touching only part of the credentials needs the unreadable rest.
+    with pytest.raises(CredentialDecryptionError):
+        await recovered.update(
+            server.id,
+            McpServerUpdateSchema.model_validate(
+                {"auth": {"type": "bearer", "secret": "new-secret"}}
+            ),
+        )
+    updated = await recovered.update(
+        server.id,
+        McpServerUpdateSchema.model_validate(
+            {
+                "auth": {"type": "bearer", "secret": "new-secret"},
+                "secret_args": {"headers": {"X-Tenant": "t-2"}},
+            }
+        ),
+    )
+
+    credentials = recovered.decrypt_credentials(updated)
+    assert credentials.secret is not None
+    assert credentials.secret.get_secret_value() == "new-secret"
+    assert credentials.secret_args.get_secret_value() == {
+        "headers": {"X-Tenant": "t-2"}
+    }

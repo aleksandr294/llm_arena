@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from components.core.crypto import CredentialCipher
+from components.core.exceptions import CredentialDecryptionError
 from components.mcp_servers.enums import McpAuthType
 from components.mcp_servers.exceptions import (
     CredentialEncryptionNotConfiguredError,
@@ -25,6 +26,7 @@ from components.mcp_servers.exceptions import (
 from components.mcp_servers.models import McpServer
 from components.mcp_servers.repository import McpServerRepository
 from components.mcp_servers.schemas import (
+    CredentialRotationSchema,
     McpServerCreateSchema,
     McpServerCredentialsSchema,
     McpServerUpdateSchema,
@@ -101,9 +103,12 @@ class McpServerService:
         server = await self.get(server_id)
         fields = data.model_fields_set
         touches_args = bool(fields & {"auth", "additional_args", "secret_args"})
+        # Replacing both auth and secret_args needs nothing of the stored
+        # credentials, so it also works when they are unreadable (lost key).
+        replaces_all = data.auth is not None and data.secret_args is not None
         current = (
             self.decrypt_credentials(server)
-            if touches_args
+            if touches_args and not replaces_all
             else McpServerCredentialsSchema()
         )
 
@@ -175,6 +180,29 @@ class McpServerService:
         await self.session.flush()
         await self.session.refresh(server)
         return server
+
+    async def rotate_credentials(self) -> CredentialRotationSchema:
+        """Re-encrypt every stored credential, in every scope and including
+        inactive definitions, under the first configured key. Rows no key
+        decrypts are left unchanged and reported, never raised, so one lost
+        row does not block the others. Idempotent. Raises
+        ``CredentialEncryptionNotConfiguredError``."""
+        cipher = self._require_cipher()
+        rotated = skipped = 0
+        unreadable: list[uuid.UUID] = []
+        for server_id, token in await self.servers.list_encrypted():
+            try:
+                new_token = cipher.rotate(token)
+            except CredentialDecryptionError:
+                unreadable.append(server_id)
+                continue
+            if await self.servers.replace_token(server_id, token, new_token):
+                rotated += 1
+            else:
+                skipped += 1
+        return CredentialRotationSchema(
+            rotated=rotated, skipped=skipped, unreadable=unreadable
+        )
 
     def decrypt_credentials(
         self, server: McpServer

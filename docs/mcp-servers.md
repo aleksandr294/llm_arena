@@ -64,16 +64,54 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 - Invalid keys stop the application at startup; the error names the setting
   but never the value.
 - **Back the keys up.** Losing them makes every stored credential
-  unreadable; the definitions then have to be given their secrets again.
+  unreadable; see [Lost keys](#lost-keys).
 
 ### Rotation
 
 1. Generate a new key and prepend it: `CREDENTIALS_ENCRYPTION_KEYS=new,old`.
 2. Restart the API and the worker. New and updated credentials use the new
    key; existing ones still decrypt with the old one.
-3. Keep the old key in the list. Re-encrypting existing rows under the new
-   key is not automated yet (the primitive exists, a command does not), so
-   removing the old key makes those rows unreadable.
+3. Re-encrypt the existing rows under the new key:
+
+   ```bash
+   python cli.py rotate-credentials
+   ```
+
+   It covers every scope and inactive definitions, prints
+   `rotated: N, skipped: M` (skipped rows were updated concurrently and are
+   already under the new key) and runs in one transaction. It is
+   idempotent, so it is safe to run again. It exits with 1 and lists the
+   ids of definitions that no configured key decrypts; those rows are left
+   unchanged.
+4. Remove the old key only after a run that exits with 0, then restart the
+   API and the worker again. Removing it earlier makes the rows still
+   under it unreadable.
+
+### Lost keys
+
+Without the key a credential was encrypted with, it cannot be recovered:
+Fernet has no back door. The definition itself (name, URL, transport,
+`auth.type`, `additional_args`) is kept and still readable; only its auth
+secret and `secret_args` are gone, and using or partially updating it fails
+with "Stored credentials could not be decrypted with the configured keys".
+
+1. Restore the key from the backup if there is one: put it back at the end
+   of `CREDENTIALS_ENCRYPTION_KEYS`, restart, and follow
+   [Rotation](#rotation). Nothing else is needed.
+2. Otherwise, if no key is left at all, generate a new one and configure it
+   alone; if some keys are left, keep them.
+3. Run `python cli.py rotate-credentials`. It re-encrypts every row that is
+   still readable and lists the ids of the unreadable ones.
+4. For each listed definition, obtain the secrets again from whoever
+   issued them (rotate them at the MCP server if the key may have leaked
+   rather than been destroyed) and update the definition with **both**
+   `auth` (including its secret) and `secret_args` (`{}` if it had none).
+   Supplying both replaces the stored credentials without reading them;
+   supplying only one of them fails, because the other would have to be
+   decrypted. A definition that will not be used again can be deactivated
+   instead.
+5. Run `python cli.py rotate-credentials` again; it exits with 0 once no
+   unreadable definition is left.
 
 ## Errors and logs
 

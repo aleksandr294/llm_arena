@@ -121,11 +121,23 @@ The system SHALL store the auth secret and `secret_args` only encrypted with aut
 - **THEN** decryption fails with an error that does not contain the ciphertext or key
 
 ### Requirement: Encryption key configuration and rotation
-The system SHALL read one or more encryption keys from `CREDENTIALS_ENCRYPTION_KEYS`, encrypt with the first key and decrypt with any of them. Invalid keys SHALL fail startup with an error naming the setting but not the value. Without keys, a definition that carries secrets SHALL be rejected, and definitions without secrets SHALL still be stored.
+The system SHALL read one or more encryption keys from `CREDENTIALS_ENCRYPTION_KEYS`, encrypt with the first key and decrypt with any of them. An operator command SHALL re-encrypt stored credentials under the first key and report the definitions no configured key decrypts. Invalid keys SHALL fail startup with an error naming the setting but not the value. Without keys, a definition that carries secrets SHALL be rejected, and definitions without secrets SHALL still be stored.
 
 #### Scenario: Rotation
 - **WHEN** a secret is encrypted under key A and the keys become `B,A`
 - **THEN** it still decrypts, and re-encrypting it uses key B
+
+#### Scenario: Re-encrypting stored credentials
+- **WHEN** definitions are encrypted under key A, the keys become `B,A` and the rotation command runs
+- **THEN** every definition, in every scope and including inactive ones, decrypts with key B alone
+
+#### Scenario: Unreadable credentials during rotation
+- **WHEN** the rotation command runs and a definition was encrypted under a key that is no longer configured
+- **THEN** that definition is left unchanged, its id is reported, the other definitions are re-encrypted and the command exits with a failure status
+
+#### Scenario: Replacing lost credentials
+- **WHEN** a definition's credentials cannot be decrypted and it is updated with both `auth` and `secret_args`
+- **THEN** the update succeeds and the new credentials decrypt with the configured keys
 
 #### Scenario: Invalid key
 - **WHEN** `CREDENTIALS_ENCRYPTION_KEYS` contains a value that is not a valid key
