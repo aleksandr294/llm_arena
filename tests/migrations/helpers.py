@@ -56,7 +56,8 @@ def schema_drift(url: str) -> list[Any]:
     import components.auth.models
     import components.datasets.models
     import components.evaluation.models
-    import components.experiments.models  # noqa: F401
+    import components.experiments.models
+    import components.mcp_servers.models  # noqa: F401
     from components.core.database import Base
 
     def include(obj: Any, name: str | None, kind: str, *_: Any) -> bool:

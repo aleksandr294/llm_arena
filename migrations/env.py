@@ -9,6 +9,7 @@ import components.auth.models
 import components.datasets.models
 import components.evaluation.models
 import components.experiments.models
+import components.mcp_servers.models
 import components.organizations.models
 import components.users.models  # noqa: F401
 from components.core.config import get_settings

@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from sqlalchemy import func, select, update
 
@@ -49,6 +49,17 @@ class UserRepository(BaseRepository[User]):
             .execution_options(synchronize_session=False)
         )
         return result.first() is not None
+
+    async def existing_ids(
+        self, user_ids: Collection[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        """Ids among ``user_ids`` that exist (and, on a scoped session, are
+        visible)."""
+        return list(
+            await self.session.scalars(
+                select(User.id).where(User.id.in_(user_ids))
+            )
+        )
 
     async def count_by_organization(self, organization_id: uuid.UUID) -> int:
         total = await self.session.scalar(

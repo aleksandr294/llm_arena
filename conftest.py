@@ -164,12 +164,13 @@ async def engine() -> AsyncIterator[AsyncEngine]:
     import components.datasets.models
     import components.evaluation.models
     import components.experiments.models
+    import components.mcp_servers.models
     import components.organizations.models
     import components.users.models  # noqa: F401
     from components.core.database import Base, create_engine
     from tests.helpers import checked_database_url
 
-    # Only mappers of ``components.*`` (all six model modules are imported
+    # Only mappers of ``components.*`` (all seven model modules are imported
     # above) get created. A test that registers its own table must create
     # and drop it itself (see ``tests/core/test_session_scope.py``).
     tables = [
@@ -190,6 +191,16 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 @pytest.fixture
 def session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest.fixture
+async def db_session(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    """One session on the fresh test schema; rolled back afterwards."""
+    async with session_factory() as session:
+        yield session
+        await session.rollback()
 
 
 @pytest.fixture

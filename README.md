@@ -1,5 +1,8 @@
 # LLM Arena for Developers
 
+[![CI](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aleksandr294/llm_arena/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://raw.githubusercontent.com/aleksandr294/llm_arena/badges/coverage.svg)](docs/ci.md#test-coverage-badge)
+
 ## Summary
 
 LLM Arena is a backend platform for evaluating and comparing LLM providers
@@ -105,6 +108,9 @@ Edit `.env`:
 - Optional: `ADMIN_SECRET_KEY` (at least 32 characters, different from
   `JWT_SECRET_KEY`) turns the admin panel on; leave it empty to keep it off.
   Set `ADMIN_SESSION_COOKIE_SECURE=false` only for plain-HTTP development.
+- Optional: `CREDENTIALS_ENCRYPTION_KEYS` (comma-separated Fernet keys)
+  encrypts stored MCP server credentials; without it no credential can be
+  stored. See [MCP servers](docs/mcp-servers.md).
 
 Never commit `.env`.
 
@@ -205,6 +211,7 @@ the database first (for the compose database from the host, use the
 | New migration | `alembic revision --autogenerate -m "message"` (review it before applying; register each component's `models` in `migrations/env.py`) |
 | Roll back one step | `alembic downgrade -1` or to a revision such as `alembic downgrade 0005`; downgrades can delete data, see [Migrations](docs/migrations.md) |
 | Create the first superadmin | `python cli.py create-superadmin --email <email>` |
+| Re-encrypt stored credentials after adding a key | `python cli.py rotate-credentials` (see [MCP servers](docs/mcp-servers.md#rotation)) |
 | All tests | `pytest` (integration tests drop and create tables, so `DATABASE_URL` must point at a scratch PostgreSQL database whose name contains `test`; they refuse to run otherwise, see [Testing](docs/testing.md)) |
 | Tests without a database | `pytest -m "not integration"` |
 | Lint | `ruff check .` |
@@ -422,6 +429,7 @@ Reference pages (moved out of this file; content unchanged):
 - [Authentication and users](docs/authentication.md)
 - [Access control and ownership](docs/access-control.md)
 - [Admin panel](docs/admin-panel.md)
+- [MCP servers and stored credentials](docs/mcp-servers.md)
 - [Interactive API documentation](docs/api-documentation.md)
 - [Migrations](docs/migrations.md)
 - [Quality checks and real-provider tests](docs/testing.md)
