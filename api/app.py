@@ -1,11 +1,15 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 
 from admin import mount_admin
 from api.metrics import MetricsMiddleware, metrics_endpoint
 from api.middleware import SecurityMiddleware
+from api.v1.endpoints.mcp_servers import REDACTED_PREFIX
 from api.v1.router import api_v1_router
 from components.core.config import SettingsSchema, get_settings
 from components.core.database import dispose_engine
@@ -78,6 +82,11 @@ OPENAPI_TAGS = [
         "outcomes.",
     },
     {
+        "name": "mcp-servers",
+        "description": "MCP server definitions (write-only secrets) and a "
+        "connection test.",
+    },
+    {
         "name": "metrics",
         "description": "Quality, latency, token and cost comparison of an "
         "experiment's models, and JSON or CSV export.",
@@ -87,6 +96,21 @@ OPENAPI_TAGS = [
         "description": "Liveness and readiness probes (public).",
     },
 ]
+
+
+async def _validation_handler(
+    request: Request, exc: RequestValidationError
+) -> Response:
+    """FastAPI echoes the offending input in 422 answers. Bodies of the MCP
+    server routes carry secrets, so those answers keep only type, location
+    and message."""
+    if not request.url.path.startswith(REDACTED_PREFIX):
+        return await request_validation_exception_handler(request, exc)
+    detail = [
+        {"type": e["type"], "loc": e["loc"], "msg": e["msg"]}
+        for e in exc.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 @asynccontextmanager
@@ -123,6 +147,7 @@ def create_app(settings: SettingsSchema | None = None) -> FastAPI:
     # One service (and its provider HTTP clients) for the process lifetime;
     # closed in the lifespan shutdown.
     app.state.llm_service = LLMService(settings)
+    app.add_exception_handler(RequestValidationError, _validation_handler)  # type: ignore[arg-type]
     app.include_router(api_v1_router)
     # Mounted last so it never shadows an API route; a no-op without
     # ADMIN_SECRET_KEY.

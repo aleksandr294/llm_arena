@@ -24,7 +24,11 @@ from pydantic import (
 )
 
 from components.core.utils import reject_nul
-from components.mcp_servers.enums import McpAuthType, McpTransport
+from components.mcp_servers.enums import (
+    McpAuthType,
+    McpTestFailureKind,
+    McpTransport,
+)
 from components.mcp_servers.utils import (
     ALWAYS_RESERVED_HEADERS,
     HEADER_NAME_PATTERN,
@@ -256,3 +260,25 @@ class CredentialRotationSchema(BaseModel):
     # Changed by a concurrent update meanwhile; already under the new key.
     skipped: int = 0
     unreadable: list[uuid.UUID] = Field(default_factory=list)
+
+
+class McpToolInfoSchema(BaseModel):
+    """A tool as advertised by the remote server (untrusted text)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+
+
+class McpServerTestSchema(BaseModel):
+    """Outcome of a connection test. ``message`` is a fixed text per kind:
+    raw error text may carry URLs or header values and is never returned."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ok: bool
+    tools: list[McpToolInfoSchema] = Field(default_factory=list)
+    error_kind: McpTestFailureKind | None = None
+    message: str | None = None

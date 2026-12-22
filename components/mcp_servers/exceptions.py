@@ -30,3 +30,11 @@ class McpServerInputError(Exception):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+class McpServerAccessDeniedError(Exception):
+    """The caller can see the server but may not change it (external
+    servers belong to superadmins)."""
+
+    def __init__(self) -> None:
+        super().__init__("Only a superadmin may change an external MCP server")

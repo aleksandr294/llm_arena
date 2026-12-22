@@ -4,9 +4,37 @@
 
 An MCP server definition describes how the platform reaches one MCP server:
 its URL, transport, authentication and extra connection arguments. This page
-covers storage and validation, which is what exists today. The HTTP API, the
-SSRF checks, the client and the use of tools in experiments are separate
-changes (the `MCP Tools` cards on the Kan board) and are not available yet.
+covers storage, validation and the HTTP API. The use of tools in experiments
+is a separate change (the `MCP Tools` cards on the Kan board) and is not
+available yet.
+
+## HTTP API
+
+Routes under `/api/v1/mcp-servers` (authentication required):
+
+| Route | Purpose |
+| ----- | ------- |
+| `POST /` | Create. Belongs to the caller's organization; a superadmin creates an external server |
+| `GET /` | List own organization's and external servers (all for a superadmin); `include_inactive` |
+| `GET /{id}` | Read |
+| `PATCH /{id}` | Partial update |
+| `DELETE /{id}` | Deactivate (204); definitions are never deleted |
+| `POST /{id}/test` | Connect and list tools |
+
+Access: members of an organization (staff and admins) manage its servers;
+external servers are visible to everyone and changed only by superadmins
+(403 otherwise). A server the caller cannot see answers 404. Responses never
+hold a secret: they show `has_secret` and `secret_args_keys`. Validation
+errors (422) of these routes carry only type, location and message, never
+the submitted input. URLs are checked by the SSRF guard when saved (422) and
+again before each test.
+
+`POST /{id}/test` always answers 200 for a reachable definition: `ok` true
+with the `tools` (untrusted text), or `ok` false with `error_kind`
+(`connection`, `auth`, `timeout`, `tool`, `malformed_response`,
+`url_rejected`, `credentials_unavailable`) and a fixed message. The SDK
+client is not yet bound to the validated addresses, so a DNS rebinding window
+remains between the check and the connection.
 
 ## Definition
 
