@@ -17,24 +17,15 @@ from fastadmin.models.schemas import (
     WidgetType,
 )
 from pydantic import ValidationError
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from admin.core import ReadOnlyScopedAdmin, forbidden, principal_of
 from admin.schemas import SessionUser
 from components.auth.dependencies import build_auth_service
-from components.auth.repository import RefreshTokenRepository
-from components.auth.security import (
-    PASSWORD_MAX_LENGTH,
-    verify_dummy_password,
-    verify_password,
-)
 from components.core.config import get_settings
 from components.core.database import session_scope
 from components.core.enums import Role
 from components.core.schemas import Principal
-from components.organizations.models import Organization
-from components.organizations.repository import OrganizationRepository
 from components.users.dependencies import build_user_service
 from components.users.exceptions import (
     DuplicateEmailError,
@@ -44,32 +35,7 @@ from components.users.exceptions import (
     UserNotFoundError,
 )
 from components.users.models import User
-from components.users.repository import UserRepository
 from components.users.schemas import UserCreateSchema
-
-
-async def _organization_active(session: AsyncSession, user: User) -> bool:
-    if user.organization_id is None:
-        return True  # superadmins belong to no organization
-    organization = await OrganizationRepository(session).get(
-        user.organization_id
-    )
-    return organization is not None and organization.is_active
-
-
-async def _active_principal(
-    session: AsyncSession, user: User | None
-) -> Principal | None:
-    """The principal of an active user of an active organization."""
-    if user is None or not user.is_active:
-        return None
-    if not await _organization_active(session, user):
-        return None
-    try:
-        return Principal(user.id, user.organization_id, Role(user.role))
-    except ValueError:
-        return None  # unknown role: fail closed
-
 
 # Set when fastadmin binds a request context to the admin classes, which it
 # does (with the user it looked up, possibly ``None``) only after session
@@ -114,19 +80,11 @@ class UserAdmin(ReadOnlyScopedAdmin):
         # Only the organization name and a count: never a token or hash.
         # Organizations are visible to superadmins only, so for others the
         # name is absent.
-        name = None
-        if obj.organization_id is not None:
-            name = await session.scalar(
-                select(Organization.name).where(
-                    Organization.id == obj.organization_id
-                )
-            )
-        return {
-            "organization_name": name,
-            "active_refresh_tokens": await RefreshTokenRepository(
-                session
-            ).count_active_for_user(obj.id),
-        }
+        service = build_user_service(
+            session, build_auth_service(session, get_settings())
+        )
+        name, active = await service.panel_details(obj)
+        return {"organization_name": name, "active_refresh_tokens": active}
 
     # --- add form -----------------------------------------------------------
 
@@ -333,11 +291,9 @@ class UserAdmin(ReadOnlyScopedAdmin):
                 continue
         if wanted:
             async with self.get_sessionmaker()() as scoped:
-                visible = list(
-                    await scoped.scalars(
-                        select(User.id).where(User.id.in_(wanted))
-                    )
-                )
+                visible = await build_user_service(
+                    scoped, build_auth_service(scoped, get_settings())
+                ).visible_user_ids(wanted)
             async with session_scope() as session:
                 auth = build_auth_service(session, get_settings())
                 for user_id in visible:
@@ -353,18 +309,12 @@ class UserAdmin(ReadOnlyScopedAdmin):
         """Id of the active user of an active organization whose password
         matches. Every failure is the same ``None``: the caller learns
         neither whether the email exists nor why sign-in failed."""
-        # An unscoped, short session: nobody is signed in yet, and the
-        # connection is released before the slow Argon2id verification.
+        # An unscoped session: nobody is signed in yet. The rules (dummy
+        # verify, active organization, length cap, rehash) are AuthService's.
         async with session_scope() as session:
-            user = await UserRepository(session).get_by_email(username.strip())
-            password_hash = user.password_hash if user is not None else None
-            principal = await _active_principal(session, user)
-
-        if password_hash is None or len(password) > PASSWORD_MAX_LENGTH:
-            await verify_dummy_password(password)
-            return None
-        if not await verify_password(password_hash, password):
-            return None
+            principal = await build_auth_service(
+                session, get_settings()
+            ).verify_credentials(username, password)
         return principal.user_id if principal is not None else None
 
     def set_context(
@@ -416,8 +366,9 @@ class UserAdmin(ReadOnlyScopedAdmin):
         except ValueError:
             return None
         async with session_scope() as session:
-            user = await UserRepository(session).get(user_id)
-            principal = await _active_principal(session, user)
+            principal = await build_auth_service(
+                session, get_settings()
+            ).principal_for(user_id)
         # Never the bare principal: see ``SessionUser``.
         return SessionUser(principal) if principal is not None else None
 

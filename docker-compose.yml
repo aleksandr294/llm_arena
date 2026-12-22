@@ -26,6 +26,7 @@ x-app-environment: &app-environment
   # Path inside the container; mount the file read-only (see README).
   PRICING_FILE: ${PRICING_FILE:-}
   MCP_DEV_HTTP_HOSTS: ${MCP_DEV_HTTP_HOSTS:-}
+  CREDENTIALS_ENCRYPTION_KEYS: ${CREDENTIALS_ENCRYPTION_KEYS:-}
 
 x-app: &app
   build: .

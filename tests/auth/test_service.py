@@ -547,3 +547,26 @@ async def test_user_service_does_not_revoke_for_other_changes(
         service = build_user_service(session, cast(AuthService, auth))
         await service.update_user(root, target.user_id, role=Role.ADMIN)
     assert auth.revoked == []
+
+
+async def test_verify_credentials_and_principal_for(
+    session_factory: Factory, settings: SettingsSchema
+) -> None:
+    seeded = await seed_user(session_factory)
+    blocked = await seed_user(
+        session_factory, email="off@example.com", org_active=False
+    )
+    async with session_scope(session_factory) as s:
+        auth = build_auth_service(s, settings)
+        principal = await auth.verify_credentials(seeded.email, PASSWORD)
+        assert principal is not None
+        assert principal.user_id == seeded.user_id
+        assert await auth.verify_credentials(seeded.email, "wrong") is None
+        assert await auth.verify_credentials("no@example.com", PASSWORD) is None
+        assert (
+            await auth.verify_credentials(seeded.email, PASSWORD * 100) is None
+        )
+        assert await auth.verify_credentials(blocked.email, PASSWORD) is None
+        assert await auth.principal_for(seeded.user_id) == principal
+        assert await auth.principal_for(blocked.user_id) is None
+        assert await auth.principal_for(uuid.uuid4()) is None

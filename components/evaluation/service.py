@@ -48,6 +48,7 @@ from components.experiments.enums import ResultStatus
 from components.experiments.exceptions import ExperimentNotFoundError
 from components.experiments.repository import ExperimentRepository
 from components.third_party.llm.exceptions import LLMProviderError
+from components.third_party.llm.limiter import ProviderLimiter
 from components.third_party.llm.schemas import ModelTargetSchema
 from components.third_party.llm.service import LLMService
 
@@ -84,12 +85,14 @@ class EvaluationService:
         *,
         scope: SessionScope | None = None,
         llm_service: LLMService | None = None,
+        limiter: ProviderLimiter | None = None,
         sleep: Sleep = asyncio.sleep,
         jitter: Callable[[], float] = _default_jitter,
     ) -> None:
         self._session = session
         self._scope = scope
         self._llm = llm_service
+        self._limiter = limiter
         self._sleep = sleep
         self._jitter = jitter
 
@@ -207,9 +210,22 @@ class EvaluationService:
         while True:
             attempts += 1
             try:
-                response = await llm.generate(
-                    target, prompt, system_prompt=system_prompt, temperature=0
-                )
+                # Slot held per call, not across the backoff sleep.
+                if self._limiter is None:
+                    response = await llm.generate(
+                        target,
+                        prompt,
+                        system_prompt=system_prompt,
+                        temperature=0,
+                    )
+                else:
+                    async with self._limiter.slot(entry.provider.value):
+                        response = await llm.generate(
+                            target,
+                            prompt,
+                            system_prompt=system_prompt,
+                            temperature=0,
+                        )
             except LLMProviderError as exc:
                 if exc.retryable and attempts < JUDGE_MAX_ATTEMPTS:
                     await self._sleep(

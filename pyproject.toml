@@ -23,6 +23,8 @@ argon2-cffi = "^25.1.0"
 typer = "^0.27.3"
 fastadmin = {version = "~0.10", extras = ["fastapi", "sqlalchemy"]}
 prometheus-client = "^0.21"
+mcp = "^1.9"
+cryptography = "^50.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.2"
@@ -34,6 +36,7 @@ mypy = "^2.4"
 pre-commit = "^4.7"
 pip-audit = "^2.10.1"
 pytest-xdist = "^3.8.0"
+pytest-cov = "^7.0"
 pyyaml = "^6.0"
 
 [build-system]
@@ -73,7 +76,7 @@ explicit_package_bases = true
 
 # fastadmin and PyYAML ship no type information (no stubs dependency added).
 [[tool.mypy.overrides]]
-module = ["fastadmin", "fastadmin.*", "yaml"]
+module = ["fastadmin", "fastadmin.*", "yaml", "mcp", "mcp.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -84,3 +87,9 @@ markers = [
     "integration: needs running PostgreSQL/RabbitMQ",
     "real_provider: calls real LLM provider APIs (opt-in, costs money)",
 ]
+
+[tool.coverage.run]
+# Measured only when pytest runs with --cov (CI does); pytest-cov combines
+# the data of the pytest-xdist workers itself.
+source = ["components", "api", "admin"]
+branch = true

@@ -99,6 +99,22 @@ class TestCaseRepository(BaseRepository[TestCase]):
         )
         return result.all(), total
 
+    async def list_sizes(
+        self, dataset_id: uuid.UUID
+    ) -> list[tuple[int, int, int]]:
+        """Return ``(position, input_length, expected_output_length)`` per
+        case, computed in SQL so no case text is loaded."""
+        result = await self.session.execute(
+            select(
+                TestCase.position,
+                func.length(TestCase.input),
+                func.coalesce(func.length(TestCase.expected_output), 0),
+            )
+            .where(TestCase.dataset_id == dataset_id)
+            .order_by(TestCase.position)
+        )
+        return [(row[0], row[1], row[2]) for row in result.all()]
+
     async def count(self, dataset_id: uuid.UUID) -> int:
         total = await self.session.scalar(
             select(func.count())

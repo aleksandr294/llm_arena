@@ -1,6 +1,22 @@
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
 
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
+
+from components.core.utils import reject_nul
 from components.third_party.llm.enums import ProviderName
+
+# 200 matches the judge model; it fits the String(255) column.
+ModelNameStr = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=200),
+    AfterValidator(reject_nul),
+]
 
 
 class ModelTargetSchema(BaseModel):
@@ -9,7 +25,7 @@ class ModelTargetSchema(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     provider: ProviderName
-    model: str = Field(min_length=1)
+    model: ModelNameStr
 
 
 class LLMRequestSchema(BaseModel):

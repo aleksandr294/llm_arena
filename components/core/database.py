@@ -9,6 +9,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import lru_cache
 
 from sqlalchemy.ext.asyncio import (
+    AsyncAttrs,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -21,7 +22,7 @@ from components.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-class Base(DeclarativeBase):
+class Base(AsyncAttrs, DeclarativeBase):
     """Shared declarative base; component models extend it so Alembic sees
     their tables through ``Base.metadata``."""
 
