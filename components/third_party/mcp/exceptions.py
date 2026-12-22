@@ -1,4 +1,9 @@
-from components.third_party.mcp.enums import McpErrorKind
+from components.third_party.mcp.enums import (
+    McpErrorKind,
+    UrlRejectionReason,
+)
+
+PUBLIC_REJECTION_MESSAGE = "MCP server URL is not allowed"
 
 RETRYABLE_KINDS: frozenset[McpErrorKind] = frozenset(
     {McpErrorKind.CONNECTION, McpErrorKind.TIMEOUT}
@@ -45,3 +50,13 @@ class McpToolError(McpError):
     """The server executed the tool and flagged the result as an error."""
 
     default_kind = McpErrorKind.TOOL
+
+
+class McpUrlRejectedError(Exception):
+    """The MCP server URL failed the SSRF checks. The message is the same
+    for every reason; ``reason`` is for logs only and never holds the host
+    or any address."""
+
+    def __init__(self, reason: UrlRejectionReason) -> None:
+        super().__init__(PUBLIC_REJECTION_MESSAGE)
+        self.reason = reason

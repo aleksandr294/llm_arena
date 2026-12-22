@@ -476,3 +476,15 @@ feature must reuse that corpus: a judge receives model output as input, so it
 is a new sink, and its prompt rendering, stored verdicts, logs and exports
 need the same hostile-input tests before it lands. A judge's own output is
 untrusted too and must be stored and exported as data, never executed.
+
+## MCP server URLs (SSRF)
+
+`components/third_party/mcp/url_guard.py` vets user-supplied MCP server URLs:
+`https` only (`http` for hosts in `MCP_DEV_HTTP_HOSTS`, empty by default),
+no userinfo, and every resolved address must be globally routable (private,
+loopback, link-local/metadata, CGNAT, reserved, multicast and unspecified
+are refused; IPv4-mapped, NAT64 and 6to4 forms are unwrapped). Call it when
+saving a URL and again before each connection, and connect to the returned
+addresses (DNS rebinding). Rejections use one generic message; the reason
+code is for logs only. Allowlisted dev hosts may reach loopback/private
+addresses but never link-local (metadata) addresses.

@@ -1,0 +1,4 @@
+- [x] Add `mcp_dev_http_hosts` setting and `.env.example` entry
+- [x] Implement URL guard, enums and exceptions
+- [x] Hostile-URL tests (schemes, literals, encodings, IPv6, rebinding, error opacity)
+- [x] Document in `docs/security.md`

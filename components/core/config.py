@@ -114,6 +114,10 @@ class SettingsSchema(BaseSettings):
     # means unset; no prices are shipped.
     pricing_file: str | None = None
 
+    # Comma-separated hosts that may use plain http and resolve to
+    # loopback/private addresses when registering MCP servers (development
+    # only). Empty by default: MCP URLs must be https to public hosts.
+    mcp_dev_http_hosts: str = ""
     # Comma-separated Fernet keys that encrypt stored credentials (MCP
     # servers, compressors). The first encrypts; all of them decrypt, so a
     # new key is prepended to rotate. Blank means unset: then no credential
