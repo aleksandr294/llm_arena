@@ -1,7 +1,7 @@
 """User use cases: bootstrap (CLI only) and role-checked management."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,24 @@ class UserService:
             await self.session.rollback()
             raise DuplicateEmailError from None
         return user
+
+    # --- panel reads --------------------------------------------------------
+
+    async def panel_details(self, user: User) -> tuple[str | None, int]:
+        """Organization name and active refresh-token count of a user, for
+        the admin panel detail view. On a scoped session an organization the
+        caller may not see yields no name. Never a token or hash."""
+        name = None
+        if user.organization_id is not None:
+            organization = await self.organizations.get(user.organization_id)
+            name = organization.name if organization is not None else None
+        return name, await self.auth.count_active_sessions(user.id)
+
+    async def visible_user_ids(
+        self, user_ids: Collection[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        """Ids among ``user_ids`` that the session can see."""
+        return await self.users.existing_ids(user_ids)
 
     # --- management (HTTP) --------------------------------------------------
 

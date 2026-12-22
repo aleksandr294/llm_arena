@@ -83,3 +83,10 @@ The workflow SHALL request read-only repository permissions, SHALL pin third-par
 #### Scenario: Token permissions
 - **WHEN** the workflow file is inspected
 - **THEN** it declares `permissions: contents: read` and no job widens it
+
+### Requirement: Spectre devkit description
+The repository SHALL provide `.spectre/devkit.yaml` describing the services and test command the Spectre orchestrator uses, consistent with the `tests` job of the CI workflow and containing no secret values.
+
+#### Scenario: Orchestrator runs tests with services
+- **WHEN** the orchestrator reads `.spectre/devkit.yaml`
+- **THEN** it starts the `postgres` and `rabbitmq` compose services with random secrets and runs `.venv/bin/pytest -q -n auto` against a database whose name contains `test`

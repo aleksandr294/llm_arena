@@ -2,16 +2,20 @@
 
 [Back to the README](../README.md)
 
-The workflow `.github/workflows/ci.yml` runs on every pull request to `main`
-and on manual dispatch (Actions tab, "Run workflow"). A push to a branch with
-no pull request does not start it. It only reads the repository
-(`permissions: contents: read`), needs no repository secrets, and does not
-build or publish images or deploy. Third-party actions are pinned to a full
-version tag, and a new push to the same pull request cancels the older run.
+The workflow `.github/workflows/ci.yml` runs on every pull request to `main`,
+on every push to `main` (including a merge) and on manual dispatch (Actions
+tab, "Run workflow"). A push to another branch with no pull request does not
+start it. Jobs only read the repository (`permissions: contents: read`),
+except `coverage-badge` (below). No repository secrets are needed, and
+nothing is built, published or deployed. Third-party actions are pinned to a
+full version tag. A new push to the same pull request cancels the older run;
+runs on `main` are never cancelled. The CI badge at the top of the
+[README](../README.md) shows the latest run on `main`.
 
 | Job (status check name) | What it runs | Blocks the merge |
 | ----------------------- | ------------ | ---------------- |
-| `tests` | PostgreSQL 17 and RabbitMQ 3.13 service containers, then `ruff check .`, `black --check .`, `mypy` and `pytest -q -n auto` (parallel groups, one schema each, database `arena_test`) | Yes |
+| `tests` | PostgreSQL 17 and RabbitMQ 3.13 service containers, then `ruff check .`, `black --check .`, `mypy` and `pytest -q -n auto --cov` (parallel groups, one schema each, database `arena_test`; coverage is measured and printed) | Yes |
+| `coverage-badge` | Only after a push to `main`: publishes the coverage badge, see below | No (never runs on pull requests) |
 | `ruff-security` | Ruff's Bandit rule family (`S`) over the production code | Yes |
 | `pip-audit` | `pip-audit` over the locked runtime dependencies, plus an informational audit of the full environment | Yes (runtime step only) |
 | `sqlmap` | sqlmap SQL injection scan of the string parameters of every operation in the API's OpenAPI document, against a throwaway instance; output uploaded as the `sqlmap-reports` artifact | Not yet, see below |
@@ -24,6 +28,23 @@ after it has run cleanly on several pull requests, so a flaky setup step
 cannot block merges. Until then a red `sqlmap` job still shows on the pull
 request and should be treated as a defect.
 
+### Test coverage badge
+
+The `tests` job runs `pytest -n auto --cov --cov-report=xml`; pytest-cov
+merges the data of the xdist workers. The measured packages (`components`,
+`api`, `admin`, with branch coverage) are set in `[tool.coverage.run]` in
+`pyproject.toml`. After a push to `main`, `scripts/coverage_badge.py` turns
+`coverage.xml` into `coverage.svg`, which the `tests` job uploads as the
+`coverage-badge` artifact. The `coverage-badge` job (it needs `tests`, so a
+failing test run publishes nothing) is the only job with
+`permissions: contents: write`. It commits the SVG to the `badges` branch
+(created on the first run) with the workflow's own `GITHUB_TOKEN`, with no
+external service and no new secret. The README badge points at
+`raw.githubusercontent.com/.../badges/coverage.svg`. The `badges` branch
+holds only that file; do not protect it against pushes from GitHub Actions.
+
+Locally: `poetry run pytest -n auto --cov --cov-report=term`.
+
 ### Run each job locally
 
 Export the settings first (`set -a; . ./.env; set +a`), with `DATABASE_URL`
@@ -35,7 +56,7 @@ pointing at a scratch database whose name contains `test` (see
 poetry run ruff check .
 poetry run black --check .
 poetry run mypy
-poetry run pytest -q -n auto
+poetry run pytest -q -n auto --cov --cov-report=term
 
 # ruff-security
 poetry run ruff check --select S components api admin cli.py main.py \

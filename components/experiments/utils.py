@@ -44,18 +44,27 @@ def render_prompt(
     return _TOKEN_PATTERN.sub(lambda m: values[m.group(0)], template)
 
 
-def rendered_length(
-    template: str, input_text: str, expected_output: str | None
+def rendered_length_from_sizes(
+    template: str, input_len: int, expected_len: int | None
 ) -> int:
-    """Length ``render_prompt`` would produce, without building the string."""
+    """Length ``render_prompt`` would produce from the field lengths."""
     inputs = template.count(INPUT_TOKEN)
     expecteds = template.count(EXPECTED_OUTPUT_TOKEN)
     return (
         len(template)
         - inputs * len(INPUT_TOKEN)
         - expecteds * len(EXPECTED_OUTPUT_TOKEN)
-        + inputs * len(input_text)
-        + expecteds * len(expected_output or "")
+        + inputs * input_len
+        + expecteds * (expected_len or 0)
+    )
+
+
+def rendered_length(
+    template: str, input_text: str, expected_output: str | None
+) -> int:
+    """Length ``render_prompt`` would produce, without building the string."""
+    return rendered_length_from_sizes(
+        template, len(input_text), len(expected_output or "")
     )
 
 
