@@ -229,7 +229,7 @@ def test_lists_are_small_and_leave_out_bulky_columns(
 
     config = panel.get("c", "/configuration").json()["models"]
     assert {m["name"]: m["list_per_page"] for m in config} == {
-        name: 25 for name in (*READ_ONLY_MODELS, "Organization")
+        name: 25 for name in (*READ_ONLY_MODELS, "Organization", "McpServer")
     }
 
 
