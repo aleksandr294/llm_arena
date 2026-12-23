@@ -30,6 +30,7 @@ from components.core.schemas import Principal
 from components.datasets.models import Dataset, TestCase
 from components.evaluation.models import EvaluationResult
 from components.experiments.models import Experiment, ExperimentResult
+from components.mcp_servers.models import McpServer
 from components.organizations.models import Organization
 from components.users.models import User
 
@@ -80,6 +81,14 @@ def _organization_clause(principal: Principal) -> ColumnElement[bool]:
     return true() if principal.role is Role.SUPERADMIN else false()
 
 
+def _mcp_server_clause(principal: Principal) -> ColumnElement[bool]:
+    # Only superadmins manage MCP servers in the panel, and only the
+    # external ones; organization servers belong to their owners.
+    if principal.role is Role.SUPERADMIN:
+        return McpServer.organization_id.is_(None)
+    return false()
+
+
 def _clauses(principal: Principal) -> dict[type, ColumnElement[bool]]:
     return {
         Dataset: scope_clause(Dataset, principal),
@@ -99,6 +108,7 @@ def _clauses(principal: Principal) -> dict[type, ColumnElement[bool]]:
         ),
         User: _user_clause(principal),
         Organization: _organization_clause(principal),
+        McpServer: _mcp_server_clause(principal),
     }
 
 
@@ -110,6 +120,7 @@ SCOPED_MODELS: tuple[type, ...] = (
     EvaluationResult,
     User,
     Organization,
+    McpServer,
 )
 
 
