@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from components.core.access import require_organization
 from components.core.database import commit, on_commit
 from components.core.schemas import Principal
+from components.core.utils import tool_hash
 from components.datasets.exceptions import DatasetNotFoundError
 from components.datasets.repository import (
     DatasetRepository,
@@ -24,18 +25,26 @@ from components.experiments.repository import (
     ExperimentResultRepository,
     finalize_experiment,
 )
-from components.experiments.schemas import ExperimentCreateSchema
+from components.experiments.schemas import (
+    ExperimentCreateSchema,
+    McpServerSnapshotSchema,
+    McpToolSnapshotSchema,
+)
 from components.experiments.utils import (
     MAX_RENDERED_PROMPT_CHARS,
     MAX_TOTAL_RENDERED_CHARS,
     render_prompt,
     rendered_length_from_sizes,
 )
+from components.mcp_servers.models import McpServer
+from components.mcp_servers.repository import McpServerRepository
 from components.third_party.llm.exceptions import (
     ProviderNotConfiguredError,
     UnsupportedProviderError,
 )
 from components.third_party.llm.service import LLMService
+from components.third_party.mcp.exceptions import McpError
+from components.third_party.mcp.schemas import McpToolSchema
 
 MAX_RESULTS = 10_000
 # Cases loaded and rendered per step while creating an experiment.
@@ -44,6 +53,11 @@ CASE_BATCH_SIZE = 500
 # Port for the task layer: receives the ids of results to execute. Kept as a
 # plain callable so the service never imports Taskiq.
 EnqueueResults = Callable[[Sequence[uuid.UUID]], Awaitable[None]]
+
+# Port: lists the tools of a stored MCP server (connects with its decrypted
+# credentials). Wired by the entry point so the service never touches
+# credentials, the network or the SDK.
+McpToolLister = Callable[[McpServer], Awaitable[Sequence[McpToolSchema]]]
 
 _FINAL_FOR_START = {
     ExperimentStatus.COMPLETED.value,
@@ -70,10 +84,13 @@ class ExperimentService:
         session: AsyncSession,
         llm_service: LLMService,
         enqueue: EnqueueResults,
+        mcp_tools: McpToolLister | None = None,
     ) -> None:
         self.session = session
         self.llm = llm_service
         self.enqueue = enqueue
+        self.mcp_tools = mcp_tools
+        self.mcp_servers = McpServerRepository(session)
         self.datasets = DatasetRepository(session)
         self.cases = TestCaseRepository(session)
         self.experiments = ExperimentRepository(session)
@@ -90,6 +107,65 @@ class ExperimentService:
                 raise ExperimentValidationError(
                     "config.targets", str(exc)
                 ) from exc
+
+    async def _freeze_mcp_tools(
+        self, data: ExperimentCreateSchema, organization_id: uuid.UUID
+    ) -> list[McpServerSnapshotSchema]:
+        """Check access to every server, list its tools and freeze the
+        allowed ones. The snapshot has no URL and no credentials."""
+        refs = data.config.mcp_servers
+        if not refs:
+            return []
+        if self.mcp_tools is None:
+            raise ExperimentValidationError(
+                "config.mcp_servers", "MCP servers are not available"
+            )
+        snapshot: list[McpServerSnapshotSchema] = []
+        for index, ref in enumerate(refs):
+            field = f"config.mcp_servers.{index}"
+            server = await self.mcp_servers.get(ref.server_id)
+            # Another organization's server is reported as unknown.
+            if (
+                server is None
+                or not server.is_active
+                or server.organization_id not in (None, organization_id)
+            ):
+                raise ExperimentValidationError(
+                    f"{field}.server_id", "MCP server not found"
+                )
+            try:
+                listed = await self.mcp_tools(server)
+            except McpError as exc:
+                # Only the normalized kind: messages may carry server text.
+                raise ExperimentValidationError(
+                    f"{field}.server_id",
+                    f"MCP server is unavailable ({exc.kind.value})",
+                ) from None
+            offered = {tool.name: tool for tool in listed}
+            missing = [n for n in ref.allowed_tools if n not in offered]
+            if missing:
+                raise ExperimentValidationError(
+                    f"{field}.allowed_tools",
+                    f"tools not offered by the server: {sorted(missing)}",
+                )
+            snapshot.append(
+                McpServerSnapshotSchema(
+                    server_id=server.id,
+                    name=server.name,
+                    tools=[
+                        McpToolSnapshotSchema(
+                            name=tool.name,
+                            description=tool.description,
+                            input_schema=tool.input_schema,
+                            hash=tool_hash(
+                                tool.name, tool.description, tool.input_schema
+                            ),
+                        )
+                        for tool in (offered[n] for n in ref.allowed_tools)
+                    ],
+                )
+            )
+        return snapshot
 
     @staticmethod
     def _check_rendered_sizes(
@@ -130,6 +206,8 @@ class ExperimentService:
         if dataset is None:
             raise DatasetNotFoundError(data.dataset_id)
         self._check_providers(data)
+        snapshot = await self._freeze_mcp_tools(data, dataset.organization_id)
+        config = data.config.model_copy(update={"mcp_snapshot": snapshot})
         targets = data.config.targets
         case_count = await self.cases.count(data.dataset_id)
         if case_count == 0:
@@ -151,7 +229,7 @@ class ExperimentService:
             organization_id=dataset.organization_id,
             owner_id=principal.user_id,
             prompt_template=data.prompt_template,
-            config=data.config.model_dump(mode="json"),
+            config=config.model_dump(mode="json"),
             # Normalized dump: defaults are frozen with the experiment.
             evaluator_config=data.evaluator_config.model_dump(mode="json"),
         )

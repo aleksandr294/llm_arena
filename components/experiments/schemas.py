@@ -22,6 +22,10 @@ MAX_ATTEMPTS = 5
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_TIMEOUT_SECONDS = 60.0
 MAX_TIMEOUT_SECONDS = 120.0
+MAX_MCP_SERVERS = 5
+MAX_ALLOWED_TOOLS = 50
+MAX_TOOL_ROUNDS = 20
+DEFAULT_MAX_TOOL_ROUNDS = 5
 
 
 def _require_input_token(value: str) -> str:
@@ -43,6 +47,39 @@ SystemPromptStr = Annotated[
 ]
 
 
+class McpServerRefSchema(BaseModel):
+    """One MCP server an experiment may use and the tools it may call. The
+    allowlist is required: no tool is available by default."""
+
+    server_id: uuid.UUID
+    allowed_tools: list[str] = Field(min_length=1, max_length=MAX_ALLOWED_TOOLS)
+
+    @model_validator(mode="after")
+    def _distinct_tools(self) -> "McpServerRefSchema":
+        if len(set(self.allowed_tools)) != len(self.allowed_tools):
+            raise ValueError("allowed_tools must be distinct")
+        if any(not name for name in self.allowed_tools):
+            raise ValueError("tool names must not be empty")
+        return self
+
+
+class McpToolSnapshotSchema(BaseModel):
+    name: str
+    description: str | None
+    input_schema: dict[str, Any]
+    # sha256 of the canonical JSON of the three fields above.
+    hash: str
+
+
+class McpServerSnapshotSchema(BaseModel):
+    """Tool definitions frozen at creation. Holds neither the server URL
+    nor any credential."""
+
+    server_id: uuid.UUID
+    name: str
+    tools: list[McpToolSnapshotSchema]
+
+
 class ExperimentConfigSchema(BaseModel):
     """Frozen run configuration. Limits mirror ``LLMRequestSchema``."""
 
@@ -58,6 +95,22 @@ class ExperimentConfigSchema(BaseModel):
     max_attempts: int = Field(
         default=DEFAULT_MAX_ATTEMPTS, ge=1, le=MAX_ATTEMPTS
     )
+    mcp_servers: list[McpServerRefSchema] = Field(
+        default_factory=list, max_length=MAX_MCP_SERVERS
+    )
+    max_tool_rounds: int = Field(
+        default=DEFAULT_MAX_TOOL_ROUNDS, ge=1, le=MAX_TOOL_ROUNDS
+    )
+    # Computed by the service on create; a client-supplied value is
+    # overwritten.
+    mcp_snapshot: list[McpServerSnapshotSchema] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _distinct_servers(self) -> "ExperimentConfigSchema":
+        ids = [ref.server_id for ref in self.mcp_servers]
+        if len(set(ids)) != len(ids):
+            raise ValueError("mcp_servers must be distinct")
+        return self
 
     @model_validator(mode="after")
     def _distinct_targets(self) -> "ExperimentConfigSchema":

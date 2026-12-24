@@ -1,5 +1,6 @@
 """Helpers shared across components."""
 
+import hashlib
 import json
 from typing import Any, Final
 
@@ -85,3 +86,17 @@ def validate_metadata_bounds(value: dict[str, Any]) -> dict[str, Any]:
     if len(json.dumps(value)) > METADATA_MAX_BYTES:
         raise ValueError(f"must be at most {METADATA_MAX_BYTES} bytes as JSON")
     return value
+
+
+def tool_hash(
+    name: str, description: str | None, input_schema: dict[str, Any]
+) -> str:
+    """Stable fingerprint of an MCP tool definition (canonical JSON,
+    sha256)."""
+    canonical = json.dumps(
+        [name, description, input_schema],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
