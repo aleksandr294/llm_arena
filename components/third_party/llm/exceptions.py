@@ -60,3 +60,16 @@ class ProviderNotConfiguredError(Exception):
         super().__init__(
             f"Provider '{provider.value}' is not configured: set {setting}"
         )
+
+
+class ToolCallingNotSupportedError(Exception):
+    """The provider or model cannot do tool calling. Not retryable: the
+    request is rejected before any SDK call."""
+
+    def __init__(self, provider: ProviderName, model: str) -> None:
+        self.provider = provider
+        self.model = model
+        super().__init__(
+            f"Provider '{provider.value}' model '{model}' does not "
+            "support tool calling"
+        )

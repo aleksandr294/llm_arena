@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import SecretStr
 
@@ -12,8 +12,10 @@ from components.third_party.llm.providers.anthropic import AnthropicProvider
 from components.third_party.llm.providers.base import BaseLLMProvider
 from components.third_party.llm.providers.openai import OpenAIProvider
 from components.third_party.llm.schemas import (
+    LLMMessageSchema,
     LLMRequestSchema,
     LLMResponseSchema,
+    LLMToolSchema,
     ModelTargetSchema,
 )
 
@@ -95,9 +97,13 @@ class LLMService:
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout_seconds: float = 60.0,
+        tools: Sequence[LLMToolSchema] = (),
+        messages: Sequence[LLMMessageSchema] = (),
     ) -> LLMResponseSchema:
         """Run one request against ``target``. The model comes only from the
-        target. Raises ``LLMProviderError`` on provider failures."""
+        target. Raises ``LLMProviderError`` on provider failures and
+        ``ToolCallingNotSupportedError`` when ``tools`` are given for a
+        provider/model without tool calling."""
         provider = self._get_provider(target.provider)
         request = LLMRequestSchema(
             model=target.model,
@@ -106,5 +112,7 @@ class LLMService:
             temperature=temperature,
             max_tokens=max_tokens,
             timeout_seconds=timeout_seconds,
+            tools=tuple(tools),
+            messages=tuple(messages),
         )
         return await provider.generate(request)
