@@ -15,3 +15,9 @@ class LLMErrorKind(StrEnum):
     MALFORMED_RESPONSE = "malformed_response"
     CONNECTION = "connection"
     UNKNOWN = "unknown"
+
+
+class LLMMessageRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"

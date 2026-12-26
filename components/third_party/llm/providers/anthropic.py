@@ -5,12 +5,21 @@ from typing import Any
 import anthropic
 from anthropic import AsyncAnthropic
 
-from components.third_party.llm.enums import LLMErrorKind, ProviderName
+from components.third_party.llm.constants import (
+    ANTHROPIC_DEFAULT_MAX_TOKENS,
+    ANTHROPIC_NO_TOOLS_PREFIXES,
+)
+from components.third_party.llm.enums import (
+    LLMErrorKind,
+    LLMMessageRole,
+    ProviderName,
+)
 from components.third_party.llm.exceptions import LLMProviderError
 from components.third_party.llm.providers.base import BaseLLMProvider
 from components.third_party.llm.schemas import (
     LLMRequestSchema,
     LLMResponseSchema,
+    LLMToolCallSchema,
     LLMUsageSchema,
 )
 from components.third_party.llm.utils import SDKErrors, log_call, map_sdk_error
@@ -22,11 +31,67 @@ _SDK_ERRORS = SDKErrors(
     validation=anthropic.APIResponseValidationError,
 )
 
-# The Messages API requires max_tokens, so a value must be sent when the
-# caller omitted it. This is the documented exception to "no invented
-# defaults" (see the llm-provider-adapters spec); the value actually used is
-# reported as effective_max_tokens on the response.
-DEFAULT_MAX_TOKENS = 4096
+
+def _to_messages(request: LLMRequestSchema) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": request.prompt}
+    ]
+    for msg in request.messages:
+        if msg.role == LLMMessageRole.TOOL:
+            block = {
+                "type": "tool_result",
+                "tool_use_id": msg.tool_call_id,
+                "content": msg.content,
+            }
+            last = messages[-1]
+            # Consecutive results must share one user turn.
+            if (
+                last["role"] == "user"
+                and isinstance(last["content"], list)
+                and last["content"]
+                and last["content"][0].get("type") == "tool_result"
+            ):
+                last["content"].append(block)
+            else:
+                messages.append({"role": "user", "content": [block]})
+        elif msg.role == LLMMessageRole.ASSISTANT:
+            content: list[dict[str, Any]] = []
+            if msg.content:
+                content.append({"type": "text", "text": msg.content})
+            content.extend(
+                {
+                    "type": "tool_use",
+                    "id": call.id,
+                    "name": call.name,
+                    "input": call.arguments,
+                }
+                for call in msg.tool_calls
+            )
+            messages.append({"role": "assistant", "content": content})
+        else:
+            messages.append({"role": "user", "content": msg.content})
+    return messages
+
+
+def _parse_tool_calls(blocks: list[Any]) -> tuple[LLMToolCallSchema, ...]:
+    """Raises ``ValueError`` for a ``tool_use`` block that is unusable."""
+    calls: list[LLMToolCallSchema] = []
+    for block in blocks:
+        if getattr(block, "type", None) != "tool_use":
+            continue
+        call_id = getattr(block, "id", None)
+        name = getattr(block, "name", None)
+        args = getattr(block, "input", None)
+        if (
+            not isinstance(call_id, str)
+            or not call_id
+            or not isinstance(name, str)
+            or not name
+            or not isinstance(args, dict)
+        ):
+            raise ValueError("malformed tool_use block")
+        calls.append(LLMToolCallSchema(id=call_id, name=name, arguments=args))
+    return tuple(calls)
 
 
 class AnthropicProvider(BaseLLMProvider):
@@ -49,7 +114,11 @@ class AnthropicProvider(BaseLLMProvider):
     async def aclose(self) -> None:
         await self._client.close()
 
+    def supports_tools(self, model: str) -> bool:
+        return not model.lower().startswith(ANTHROPIC_NO_TOOLS_PREFIXES)
+
     async def generate(self, request: LLMRequestSchema) -> LLMResponseSchema:
+        self.ensure_tools_supported(request)
         params: dict[str, Any] = {}
         if request.system_prompt:
             params["system"] = request.system_prompt
@@ -58,10 +127,20 @@ class AnthropicProvider(BaseLLMProvider):
             # parameter; extra_body puts it into the JSON request body.
             params["extra_body"] = {"temperature": request.temperature}
 
-        max_tokens = request.max_tokens or DEFAULT_MAX_TOKENS
+        if request.tools:
+            params["tools"] = [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.input_schema,
+                }
+                for tool in request.tools
+            ]
+
+        max_tokens = request.max_tokens or ANTHROPIC_DEFAULT_MAX_TOKENS
         call: dict[str, Any] = {
             "model": request.model,
-            "messages": [{"role": "user", "content": request.prompt}],
+            "messages": _to_messages(request),
             "max_tokens": max_tokens,
             "timeout": request.timeout_seconds,
             **params,
@@ -92,12 +171,20 @@ class AnthropicProvider(BaseLLMProvider):
                         parts.append(block_text)
         text = "".join(parts)
         usage = self._usage(getattr(message, "usage", None))
-        if not text.strip():
+        tool_calls: tuple[LLMToolCallSchema, ...] = ()
+        problem = "response contained no text content"
+        try:
+            if isinstance(blocks, list):
+                tool_calls = _parse_tool_calls(blocks)
+        except ValueError:
+            problem = "response contained a malformed tool call"
+            text = ""
+        if not text.strip() and not tool_calls:
             log_call(self.name, request, "malformed_response", started)
             raise LLMProviderError(
                 LLMErrorKind.MALFORMED_RESPONSE,
                 self.name,
-                "response contained no text content",
+                problem,
                 request_id=request_id,
                 finish_reason=getattr(message, "stop_reason", None),
                 input_tokens=usage.input_tokens,
@@ -108,6 +195,7 @@ class AnthropicProvider(BaseLLMProvider):
         log_call(self.name, request, "success", started)
         return LLMResponseSchema(
             text=text,
+            tool_calls=tool_calls,
             provider=self.name,
             requested_model=request.model,
             reported_model=message.model,
