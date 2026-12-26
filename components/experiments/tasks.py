@@ -13,6 +13,7 @@ from typing import Any
 from components.core.config import get_settings
 from components.core.database import session_scope
 from components.evaluation import tasks as evaluation_tasks
+from components.experiments.dependencies import build_mcp_opener
 from components.experiments.runner import ExperimentRunner
 from components.third_party.llm.dependencies import build_provider_limiter
 from components.third_party.llm.service import LLMService
@@ -38,6 +39,7 @@ def get_runner() -> ExperimentRunner:
         on_succeeded=_enqueue_evaluation,
         pricing_file=settings.pricing_file,
         limiter=build_provider_limiter(settings.llm_max_concurrency),
+        mcp_opener=build_mcp_opener(session_scope, settings),
     )
 
 

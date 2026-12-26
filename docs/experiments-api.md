@@ -142,3 +142,13 @@ requests are roughly worker processes times this value, and there is no
 global limit across workers. Taskiq's own parallelism is set with worker
 options, for example `taskiq worker ... --workers 2 --max-async-tasks 20`;
 backoff sleeps hold a task slot but not a request slot.
+
+## MCP tool calling
+
+When `config.mcp_servers` is set, the runner executes the tools the model requests: generate, call the tool through the server, generate again. It stops at `max_tool_rounds` (`tool_rounds_exceeded`) or when the total deadline, `timeout_seconds * (max_tool_rounds + 1)`, expires (`timeout`). No database session is open during model or tool calls.
+
+- Each result opens its own MCP session per server and closes it on every path. Tool calls to one server are bounded by a per-server semaphore (size `LLM_MAX_CONCURRENCY`, per process).
+- Live tool definitions are compared with the frozen `mcp_snapshot`; a difference fails the result with `configuration`. An unreachable server fails it with `mcp_unavailable`.
+- A failing tool call (tool error, MCP error, tool outside the allowlist) is returned to the model as an error message; it does not fail the result.
+- Token usage and latency are summed over the turns; token counts are unknown if any turn did not report them.
+- **Only read-only (idempotent) tools are supported.** A provider retry continues the same conversation, but a task redelivery or lease reclaim restarts the result and calls the tools again.

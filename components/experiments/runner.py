@@ -44,15 +44,23 @@ from components.experiments.repository import (
     finalize_experiment,
 )
 from components.experiments.schemas import ExperimentConfigSchema
-from components.third_party.llm.enums import LLMErrorKind, ProviderName
+from components.experiments.tools import McpOpener, ToolBox, ToolSetupError
+from components.third_party.llm.enums import (
+    LLMErrorKind,
+    LLMMessageRole,
+    ProviderName,
+)
 from components.third_party.llm.exceptions import (
     LLMProviderError,
     ProviderNotConfiguredError,
+    ToolCallingNotSupportedError,
     UnsupportedProviderError,
 )
 from components.third_party.llm.limiter import ProviderLimiter
 from components.third_party.llm.schemas import (
+    LLMMessageSchema,
     LLMResponseSchema,
+    LLMUsageSchema,
     ModelTargetSchema,
 )
 from components.third_party.llm.service import LLMService
@@ -62,6 +70,8 @@ logger = logging.getLogger(__name__)
 KIND_CONFIGURATION = "configuration"
 KIND_INTERNAL = "internal"
 KIND_INTERRUPTED = "interrupted"
+KIND_TIMEOUT = "timeout"
+KIND_TOOL_ROUNDS = "tool_rounds_exceeded"
 JITTER_MAX_SECONDS = 0.5
 HOOK_TIMEOUT_SECONDS = 10.0
 # Column sizes of experiment_results; provider values are untrusted.
@@ -83,6 +93,34 @@ _FINISHED = frozenset(
 Sleep = Callable[[float], Awaitable[None]]
 # Called with the result id after a succeeded outcome was stored.
 OnSucceeded = Callable[[uuid.UUID], Awaitable[None]]
+
+
+class _DeadlineExceeded(Exception):
+    """The total deadline of a tool-calling run expired."""
+
+
+def _total(values: list[int | None]) -> int | None:
+    """Sum of a token count over the turns; unknown if any turn is."""
+    if any(v is None for v in values):
+        return None
+    return sum(v for v in values if v is not None)
+
+
+def _merge_turns(turns: list[LLMResponseSchema]) -> LLMResponseSchema:
+    """The last turn's response with usage and latency summed over all."""
+    last = turns[-1]
+    if len(turns) == 1:
+        return last
+    return last.model_copy(
+        update={
+            "usage": LLMUsageSchema(
+                input_tokens=_total([t.usage.input_tokens for t in turns]),
+                output_tokens=_total([t.usage.output_tokens for t in turns]),
+                total_tokens=_total([t.usage.total_tokens for t in turns]),
+            ),
+            "latency_ms": sum(t.latency_ms for t in turns),
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -166,6 +204,8 @@ class ExperimentRunner:
         max_response_chars: int = DEFAULT_MAX_STORED_RESPONSE_CHARS,
         pricing_file: str | None = None,
         limiter: ProviderLimiter | None = None,
+        mcp_opener: McpOpener | None = None,
+        mcp_limiter: ProviderLimiter | None = None,
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least 1")
@@ -184,6 +224,13 @@ class ExperimentRunner:
         # Injected so judge calls can share it.
         self._limiter = (
             ProviderLimiter(max_concurrency) if limiter is None else limiter
+        )
+        self._mcp_opener = mcp_opener
+        # Process-local, one semaphore per MCP server.
+        self._mcp_limiter = (
+            ProviderLimiter(max_concurrency)
+            if mcp_limiter is None
+            else mcp_limiter
         )
 
     async def run(self, result_id: uuid.UUID) -> None:
@@ -288,22 +335,104 @@ class ExperimentRunner:
 
     async def _execute(self, work: _Work, progress: _Progress) -> _Outcome:
         config = work.config
+        tools = ToolBox(
+            config.mcp_snapshot, self._mcp_opener, self._mcp_limiter
+        )
+        try:
+            if config.mcp_snapshot:
+                try:
+                    await tools.open()
+                except ToolSetupError as exc:
+                    return self._failure(
+                        exc.kind, exc.message, progress.attempts
+                    )
+            return await self._converse(work, progress, tools)
+        finally:
+            await tools.aclose()
+
+    async def _converse(
+        self, work: _Work, progress: _Progress, tools: ToolBox
+    ) -> _Outcome:
+        """Generate, run the requested tools and generate again until the
+        model answers without tool calls. No database session is open."""
+        config = work.config
+        loop = asyncio.get_running_loop()
+        # One budget for the whole conversation; a single call keeps
+        # ``timeout_seconds``.
+        deadline = loop.time() + config.timeout_seconds * (
+            config.max_tool_rounds + 1 if tools.tools else 1
+        )
+        messages: list[LLMMessageSchema] = []
+        turns: list[LLMResponseSchema] = []
+        rounds = 0
         # ``progress.attempts`` is the cumulative number of model requests
         # stored in the database (the claim already counted this run's
         # first one), so a reclaimed result shares one retry budget.
         retries = 0
         while True:
             try:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise _DeadlineExceeded
+                extra: dict[str, Any] = (
+                    {"tools": tools.tools, "messages": tuple(messages)}
+                    if tools.tools
+                    else {}
+                )
                 response = await self._llm.generate(
                     work.target,
                     work.prompt,
                     system_prompt=config.system_prompt,
                     temperature=config.temperature,
                     max_tokens=config.max_tokens,
-                    timeout_seconds=config.timeout_seconds,
+                    timeout_seconds=(
+                        min(config.timeout_seconds, remaining)
+                        if tools.tools
+                        else config.timeout_seconds
+                    ),
+                    **extra,
                 )
                 self._record_model_metrics(work.target, response)
-                return self._success(response, progress.attempts)
+                turns.append(response)
+                if not response.tool_calls:
+                    return self._success(_merge_turns(turns), progress.attempts)
+                if rounds >= config.max_tool_rounds:
+                    return self._failure(
+                        KIND_TOOL_ROUNDS,
+                        "The model still requested tools after "
+                        f"{config.max_tool_rounds} rounds",
+                        progress.attempts,
+                    )
+                rounds += 1
+                messages.append(
+                    LLMMessageSchema(
+                        role=LLMMessageRole.ASSISTANT,
+                        content=response.text,
+                        tool_calls=response.tool_calls,
+                    )
+                )
+                for call in response.tool_calls:
+                    try:
+                        async with asyncio.timeout(deadline - loop.time()):
+                            text, is_error = await tools.call(
+                                call.name, call.arguments
+                            )
+                    except TimeoutError:
+                        raise _DeadlineExceeded from None
+                    messages.append(
+                        LLMMessageSchema(
+                            role=LLMMessageRole.TOOL,
+                            content=f"Error: {text}" if is_error else text,
+                            tool_call_id=call.id,
+                        )
+                    )
+                continue
+            except _DeadlineExceeded:
+                return self._failure(
+                    KIND_TIMEOUT,
+                    "The total deadline of the run expired",
+                    progress.attempts,
+                )
             except LLMProviderError as exc:
                 if exc.retryable and progress.attempts < config.max_attempts:
                     asked = exc.retry_after_seconds
@@ -329,6 +458,12 @@ class ExperimentRunner:
                     input_tokens=exc.input_tokens,
                     output_tokens=exc.output_tokens,
                     total_tokens=exc.total_tokens,
+                )
+            except ToolCallingNotSupportedError:
+                return self._failure(
+                    KIND_CONFIGURATION,
+                    "The model does not support tool calling",
+                    progress.attempts,
                 )
             except (
                 ProviderNotConfiguredError,
