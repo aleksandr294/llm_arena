@@ -36,6 +36,7 @@ _ENTRY_POINTS = {
     "admin/users/admin.py",
     "admin/organizations/admin.py",
     "admin/experiments/admin.py",
+    "admin/mcp_servers/admin.py",
 }
 _FORBIDDEN = {
     "get_settings",

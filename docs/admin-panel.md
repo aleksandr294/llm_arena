@@ -67,6 +67,7 @@ apply unchanged.
 | create an organization | no | no | yes |
 | block/unblock an organization | no | no | yes |
 | delete a finished experiment | no | in their organization | any |
+| create, change, deactivate an external MCP server | no | no | yes |
 
 Everything else (datasets, test cases, results, evaluations, editing any
 other field, deleting any other model) stays read-only for every role.
@@ -117,6 +118,23 @@ refresh, their refresh tokens are revoked, existing access tokens and panel
 sessions stop working on their next request, and nothing is deleted. Setting
 it back to active lets them sign in again with their existing passwords.
 Admins and staff cannot create or block organizations.
+
+### MCP servers (superadmin only)
+
+Superadmins see, create and change **external** MCP servers (those without an
+organization); organization-owned servers are not shown, and other roles see
+none. Writes go through the same service as the CLI, so URL, header and
+argument rules apply and credentials are encrypted with
+`CREDENTIALS_ENCRYPTION_KEYS` (without it, a server with a secret is refused
+with 409). Servers can be deactivated (`is_active` off) but not deleted or
+reactivated.
+
+Secrets are write-only. The form has `Secret` (bearer token, API key or basic
+password; set `auth_type` and `auth_params` such as `header_name` or
+`username` next to it) and `Secret arguments` (a JSON object). Neither, nor
+the encrypted token, is ever returned: a server shows only `has_secret` and
+`secret_args_keys`. Leave an input empty to keep the stored value; a value
+replaces it. `additional_args` are not secret and are shown.
 
 ### Delete an experiment (irreversible)
 
