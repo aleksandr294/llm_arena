@@ -49,6 +49,23 @@ MetadataDict = Annotated[
 ]
 
 
+MAX_EXPECTED_TOOL_CALLS = 20
+
+
+class ExpectedToolCallSchema(BaseModel):
+    """A tool call the model is expected to make; ``arguments`` omitted
+    means the arguments are not checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[
+        str,
+        StringConstraints(min_length=1, max_length=200),
+        AfterValidator(reject_nul),
+    ]
+    arguments: MetadataDict | None = None
+
+
 class DatasetCreateSchema(BaseModel):
     name: NameStr
     description: DescriptionStr | None = None
@@ -75,6 +92,9 @@ class TestCaseCreateSchema(BaseModel):
     input: InputStr
     expected_output: OutputStr | None = None
     metadata: MetadataDict | None = None
+    expected_tool_calls: list[ExpectedToolCallSchema] | None = Field(
+        default=None, max_length=MAX_EXPECTED_TOOL_CALLS
+    )
 
 
 class TestCaseSchema(BaseModel):
@@ -89,6 +109,7 @@ class TestCaseSchema(BaseModel):
     metadata: dict[str, Any] | None = Field(
         validation_alias=AliasChoices("metadata_", "metadata")
     )
+    expected_tool_calls: list[ExpectedToolCallSchema] | None = None
     created_at: datetime
 
 

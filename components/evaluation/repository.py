@@ -57,6 +57,7 @@ class EvaluationRepository(BaseRepository[EvaluationResult]):
                     TestCase.expected_output,
                     Experiment.evaluator_config,
                     ExperimentResult.response_truncated,
+                    TestCase.expected_tool_calls,
                 )
                 .join(TestCase, TestCase.id == ExperimentResult.test_case_id)
                 .join(

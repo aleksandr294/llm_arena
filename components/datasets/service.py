@@ -88,6 +88,14 @@ class DatasetService:
             input=data.input,
             expected_output=data.expected_output,
             metadata_=data.metadata,
+            expected_tool_calls=(
+                None
+                if data.expected_tool_calls is None
+                else [
+                    c.model_dump(mode="json", exclude_none=True)
+                    for c in data.expected_tool_calls
+                ]
+            ),
         )
         await self.cases.add(case)
         await self.cases.session.refresh(case)

@@ -22,7 +22,10 @@ from components.evaluation.schemas import (
     JsonFieldsParams,
     JsonValidParams,
     LengthBetweenParams,
+    MaxToolCallsParams,
     NotContainsParams,
+    ToolArgsMatchParams,
+    ToolCalledParams,
 )
 
 
@@ -51,8 +54,14 @@ class BaseEvaluator[ParamsT: BaseModel](ABC):
 
     @abstractmethod
     def evaluate(
-        self, response_text: str, expected_output: str | None
-    ) -> EvaluationOutcome: ...
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
+    ) -> EvaluationOutcome:
+        """``tool_calls`` None means the calls were not recorded (unknown),
+        ``[]`` that the model made none; only the tool evaluators read it."""
 
 
 class ExactMatchEvaluator(BaseEvaluator[ExactMatchParams]):
@@ -70,7 +79,11 @@ class ExactMatchEvaluator(BaseEvaluator[ExactMatchParams]):
         return value
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         if expected_output is None:
             return _outcome(OutcomeStatus.SKIPPED, "no_expected_output")
@@ -94,7 +107,11 @@ class ContainsEvaluator(BaseEvaluator[ContainsParams]):
     version = 1
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         found = _find_values(
             response_text, self.params.values, self.params.case_sensitive
@@ -117,7 +134,11 @@ class NotContainsEvaluator(BaseEvaluator[NotContainsParams]):
     version = 1
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         found = _find_values(
             response_text, self.params.values, self.params.case_sensitive
@@ -132,7 +153,11 @@ class LengthBetweenEvaluator(BaseEvaluator[LengthBetweenParams]):
     version = 1
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         length = len(response_text)
         low, high = self.params.min_length, self.params.max_length
@@ -166,7 +191,11 @@ class JsonValidEvaluator(BaseEvaluator[JsonValidParams]):
     version = 1
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         value, reason = _parse_json(response_text)
         if reason is not None:
@@ -212,7 +241,11 @@ class JsonFieldsEvaluator(BaseEvaluator[JsonFieldsParams]):
     version = 1
 
     def evaluate(
-        self, response_text: str, expected_output: str | None
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
     ) -> EvaluationOutcome:
         document, reason = _parse_json(response_text)
         if reason is not None:
@@ -234,6 +267,106 @@ class JsonFieldsEvaluator(BaseEvaluator[JsonFieldsParams]):
         return _passed("fields_ok")
 
 
+def _call_name(call: dict[str, Any]) -> Any:
+    return call.get("name")
+
+
+def _call_args(call: dict[str, Any]) -> Any:
+    arguments = call.get("arguments")
+    return arguments if isinstance(arguments, dict) else {}
+
+
+class ToolCalledEvaluator(BaseEvaluator[ToolCalledParams]):
+    type = "tool_called"
+    version = 1
+
+    def evaluate(
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
+    ) -> EvaluationOutcome:
+        if tool_calls is None:
+            return _outcome(OutcomeStatus.SKIPPED, "tool_calls_unavailable")
+        called = [_call_name(c) for c in tool_calls]
+        if self.params.name is not None:
+            if called.count(self.params.name) >= self.params.min_times:
+                return _passed("called")
+            return _failed("not_called")
+        if not expected_tool_calls:
+            return _outcome(OutcomeStatus.SKIPPED, "no_expected_tool_calls")
+        missing = [
+            i
+            for i, expected in enumerate(expected_tool_calls)
+            if called.count(_call_name(expected)) < self.params.min_times
+        ]
+        if missing:
+            return _failed("missing_calls", missing_indexes=missing)
+        return _passed("all_called")
+
+
+def _args_match(actual: Any, expected: dict[str, Any], mode: str) -> bool:
+    if mode == "exact":
+        return bool(actual == expected)
+    return all(k in actual and actual[k] == v for k, v in expected.items())
+
+
+class ToolArgsMatchEvaluator(BaseEvaluator[ToolArgsMatchParams]):
+    type = "tool_args_match"
+    version = 1
+
+    def evaluate(
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
+    ) -> EvaluationOutcome:
+        checked = [
+            (i, e)
+            for i, e in enumerate(expected_tool_calls or [])
+            if isinstance(e.get("arguments"), dict)
+        ]
+        if not checked:
+            return _outcome(OutcomeStatus.SKIPPED, "no_expected_arguments")
+        if tool_calls is None:
+            return _outcome(OutcomeStatus.SKIPPED, "tool_calls_unavailable")
+        mismatched = [
+            i
+            for i, expected in checked
+            if not any(
+                _call_name(call) == _call_name(expected)
+                and _args_match(
+                    _call_args(call), expected["arguments"], self.params.mode
+                )
+                for call in tool_calls
+            )
+        ]
+        if mismatched:
+            return _failed("arguments_mismatch", mismatched_indexes=mismatched)
+        return _passed("arguments_match")
+
+
+class MaxToolCallsEvaluator(BaseEvaluator[MaxToolCallsParams]):
+    type = "max_tool_calls"
+    version = 1
+
+    def evaluate(
+        self,
+        response_text: str,
+        expected_output: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        expected_tool_calls: list[dict[str, Any]] | None = None,
+    ) -> EvaluationOutcome:
+        if tool_calls is None:
+            return _outcome(OutcomeStatus.SKIPPED, "tool_calls_unavailable")
+        count = len(tool_calls)
+        if count > self.params.max_calls:
+            return _failed("too_many_calls", count=count)
+        return _passed("within_limit", count=count)
+
+
 EVALUATORS: dict[str, type[BaseEvaluator[Any]]] = {
     cls.type: cls
     for cls in (
@@ -243,6 +376,9 @@ EVALUATORS: dict[str, type[BaseEvaluator[Any]]] = {
         LengthBetweenEvaluator,
         JsonValidEvaluator,
         JsonFieldsEvaluator,
+        ToolCalledEvaluator,
+        ToolArgsMatchEvaluator,
+        MaxToolCallsEvaluator,
     )
 }
 
