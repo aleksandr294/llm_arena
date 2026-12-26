@@ -131,6 +131,32 @@ class JsonFieldsParams(_Params):
         return self
 
 
+ToolNameStr = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=200),
+    AfterValidator(reject_nul),
+]
+
+
+class ToolCalledParams(_Params):
+    """Without ``name`` every tool in the case's ``expected_tool_calls``
+    must have been called."""
+
+    name: ToolNameStr | None = None
+    min_times: int = Field(default=1, ge=1, le=1000)
+
+
+class ToolArgsMatchParams(_Params):
+    """``subset``: the call has every expected argument with an equal value
+    (extra arguments allowed); ``exact``: the arguments are equal."""
+
+    mode: Literal["subset", "exact"] = "subset"
+
+
+class MaxToolCallsParams(_Params):
+    max_calls: int = Field(ge=0, le=1000)
+
+
 class LlmJudgeParams(_Params):
     """A judge call is independent of the experiment's own target models:
     its provider and model are set here, not inherited."""
@@ -168,6 +194,18 @@ class JsonFieldsEntry(_Entry, JsonFieldsParams):
     type: Literal["json_fields"]
 
 
+class ToolCalledEntry(_Entry, ToolCalledParams):
+    type: Literal["tool_called"]
+
+
+class ToolArgsMatchEntry(_Entry, ToolArgsMatchParams):
+    type: Literal["tool_args_match"]
+
+
+class MaxToolCallsEntry(_Entry, MaxToolCallsParams):
+    type: Literal["max_tool_calls"]
+
+
 class LlmJudgeEntry(_Entry, LlmJudgeParams):
     type: Literal["llm_judge"]
 
@@ -179,6 +217,9 @@ EvaluatorEntry = Annotated[
     | LengthBetweenEntry
     | JsonValidEntry
     | JsonFieldsEntry
+    | ToolCalledEntry
+    | ToolArgsMatchEntry
+    | MaxToolCallsEntry
     | LlmJudgeEntry,
     Field(discriminator="type"),
 ]
@@ -278,3 +319,7 @@ class EvaluationInput:
     evaluator_config: dict[str, Any]
     # The platform cut the stored response at its size limit.
     response_truncated: bool
+    # Expected calls of the case ([{"name", "arguments"?}]) and the calls
+    # the model made. ``tool_calls`` None means not recorded (unknown).
+    expected_tool_calls: list[dict[str, Any]] | None = None
+    tool_calls: list[dict[str, Any]] | None = None

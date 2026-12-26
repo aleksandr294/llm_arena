@@ -251,6 +251,9 @@ def test_registry_covers_every_type_with_a_version() -> None:
         "length_between",
         "json_valid",
         "json_fields",
+        "tool_called",
+        "tool_args_match",
+        "max_tool_calls",
     }
     for key, cls in EVALUATORS.items():
         assert issubclass(cls, BaseEvaluator)

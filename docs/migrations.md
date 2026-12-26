@@ -40,6 +40,7 @@ pulling a change that adds a revision.
 | `0009` | Index `ix_experiment_results_export_order` (tech-debt-experiment-pipeline) | Drops the index |
 | `0010` | Indexes `ix_experiments_dataset_id` and `ix_experiment_results_test_case_id` | Drops the indexes; no data change |
 | `0011` | Table `mcp_servers` (add-mcp-server-model); follows `0009` | Drops the table and every stored MCP server definition |
+| `0012` | Column `test_cases.expected_tool_calls` (mcp-tool-evaluators); follows `0011` | Drops the column and every stored expected tool call |
 
 `0009` follows `0010` (`0010` reached `main` first); `0008` arrives with
 its own change. Revision ids are labels, not the order: `alembic history`

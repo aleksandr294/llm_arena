@@ -51,6 +51,9 @@ response can still pass or fail a check. Complete responses have no such key.
 | `length_between` | `min_length`, `max_length` (characters; at least one required) | `passed` (`in_range`) or `failed` (`too_short`, `too_long`), with `length` |
 | `json_valid` | `require_object` (false) | the stripped response must be strict JSON (no `NaN`); `failed` reasons `invalid_json`, `contains_nul`, `too_deep`, `not_object` |
 | `json_fields` | `required` (dot paths), `types` (dot path to `string`, `number`, `integer`, `boolean`, `array`, `object` or `null`); one of them is required | the response must be a JSON object; `failed` with the lists `missing` and `mistyped`, or the `json_valid` reasons. Paths walk object keys only; booleans are not numbers |
+| `tool_called` | optional `name`, `min_times` (default 1); without `name` every tool of the case's `expected_tool_calls` | `failed` with `not_called` or `missing_indexes`; `skipped` when the calls were not recorded |
+| `tool_args_match` | `mode`: `subset` (default) or `exact` | each expected call with `arguments` must be matched by a call of the same name; `failed` with `mismatched_indexes` |
+| `max_tool_calls` | `max_calls` | `failed` with the `count` when more calls were made |
 | `llm_judge` | `criteria` (free text, 1-2000 characters, required), `provider`, `model` (the judge's own target, independent of the experiment's target models) | a model call graded against `criteria`; `passed` or `failed` only — never a numeric score. `error` (`judge_call_failed` with `error_kind`) on a provider failure after one retry on a retryable error, or (`unparseable_verdict`) when the model's reply cannot be read as a verdict. `details` never holds the judge's own explanation or any of the response/input/expected-output text it was given — see [Security](#security) below |
 
 Invalid configuration returns 422 with the path in `loc`, for example

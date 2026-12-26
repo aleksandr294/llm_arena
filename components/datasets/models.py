@@ -70,6 +70,10 @@ class TestCase(Base):
     metadata_: Mapped[dict[str, Any] | None] = mapped_column(
         "metadata", JSONB, default=None
     )
+    # Tool calls a model is expected to make (MCP): [{"name", "arguments"?}].
+    expected_tool_calls: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
