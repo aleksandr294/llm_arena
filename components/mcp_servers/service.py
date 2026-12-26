@@ -19,6 +19,12 @@ from components.core.crypto import CredentialCipher
 from components.core.enums import Role
 from components.core.exceptions import CredentialDecryptionError
 from components.core.schemas import Principal
+from components.mcp_servers.constants import (
+    CLIENT_AUTH,
+    DEFAULT_TEST_TIMEOUT,
+    FAILURE_MESSAGES,
+    UNIQUE_VIOLATION,
+)
 from components.mcp_servers.enums import McpAuthType, McpTestFailureKind
 from components.mcp_servers.exceptions import (
     CredentialEncryptionNotConfiguredError,
@@ -42,7 +48,6 @@ from components.mcp_servers.schemas import (
 )
 from components.mcp_servers.utils import name_key, validate_server_args
 from components.third_party.mcp.auth import build_headers
-from components.third_party.mcp.enums import McpAuthType as ClientAuthType
 from components.third_party.mcp.enums import McpTransport as ClientTransport
 from components.third_party.mcp.exceptions import McpError, McpUrlRejectedError
 from components.third_party.mcp.service import McpService
@@ -54,43 +59,17 @@ McpConnectionFactory = Callable[
     [str, ClientTransport, dict[str, str], float], McpService
 ]
 
-DEFAULT_TEST_TIMEOUT = 15.0
-_FAILURE_MESSAGES = {
-    McpTestFailureKind.CONNECTION: "The server could not be reached",
-    McpTestFailureKind.AUTH: "The server rejected the credentials",
-    McpTestFailureKind.TIMEOUT: "The server did not answer in time",
-    McpTestFailureKind.TOOL: "The server reported a tool error",
-    McpTestFailureKind.MALFORMED_RESPONSE: (
-        "The server sent an unusable response"
-    ),
-    McpTestFailureKind.URL_REJECTED: "MCP server URL is not allowed",
-    McpTestFailureKind.CREDENTIALS_UNAVAILABLE: (
-        "Stored credentials are unavailable; set the secrets again"
-    ),
-}
-
 
 def _failure(kind: McpTestFailureKind) -> McpServerTestSchema:
     return McpServerTestSchema(
-        ok=False, error_kind=kind, message=_FAILURE_MESSAGES[kind]
+        ok=False, error_kind=kind, message=FAILURE_MESSAGES[kind]
     )
-
-
-_UNIQUE_VIOLATION = "23505"
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
     # The only unique constraints of the table besides the primary key are
     # the two name indexes.
-    return getattr(exc.orig, "sqlstate", None) == _UNIQUE_VIOLATION
-
-
-_CLIENT_AUTH = {
-    McpAuthType.NONE: ClientAuthType.NONE,
-    McpAuthType.BEARER: ClientAuthType.BEARER,
-    McpAuthType.API_KEY_HEADER: ClientAuthType.HEADER,
-    McpAuthType.BASIC: ClientAuthType.BASIC,
-}
+    return getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION
 
 
 def _can_see(principal: Principal, server: McpServer) -> bool:
@@ -220,7 +199,7 @@ class McpServerService:
                 resolver=self._resolver,
             )
             headers = build_headers(
-                _CLIENT_AUTH[McpAuthType(auth_type)], auth_parameters, secret
+                CLIENT_AUTH[McpAuthType(auth_type)], auth_parameters, secret
             )
             for source in (additional, secret_args):
                 headers.update(source.get("headers") or {})
