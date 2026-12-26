@@ -14,3 +14,16 @@ class McpAuthType(StrEnum):
     BEARER = "bearer"
     API_KEY_HEADER = "api_key_header"
     BASIC = "basic"
+
+
+class McpTestFailureKind(StrEnum):
+    """Why a connection test failed; the first four mirror
+    ``McpErrorKind``."""
+
+    CONNECTION = "connection"
+    AUTH = "auth"
+    TIMEOUT = "timeout"
+    TOOL = "tool"
+    MALFORMED_RESPONSE = "malformed_response"
+    URL_REJECTED = "url_rejected"
+    CREDENTIALS_UNAVAILABLE = "credentials_unavailable"

@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 
 from components.core.repository import BaseRepository
 from components.mcp_servers.models import McpServer
@@ -24,6 +24,30 @@ class McpServerRepository(BaseRepository[McpServer]):
             else McpServer.organization_id == organization_id
         )
         query = select(McpServer).where(scope)
+        if not include_inactive:
+            query = query.where(McpServer.is_active.is_(True))
+        result = await self.session.scalars(
+            query.order_by(McpServer.name_lower, McpServer.id)
+        )
+        return result.all()
+
+    async def list_visible(
+        self,
+        organization_id: uuid.UUID | None,
+        *,
+        all_scopes: bool = False,
+        include_inactive: bool = False,
+    ) -> Sequence[McpServer]:
+        """External definitions plus those of ``organization_id``; every
+        definition when ``all_scopes``. Ordered by name."""
+        query = select(McpServer)
+        if not all_scopes:
+            visible: ColumnElement[bool] = McpServer.organization_id.is_(None)
+            if organization_id is not None:
+                visible = visible | (
+                    McpServer.organization_id == organization_id
+                )
+            query = query.where(visible)
         if not include_inactive:
             query = query.where(McpServer.is_active.is_(True))
         result = await self.session.scalars(
