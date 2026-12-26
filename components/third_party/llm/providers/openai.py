@@ -7,6 +7,7 @@ from typing import Any
 import openai
 from openai import AsyncOpenAI
 
+from components.third_party.llm.constants import OPENAI_NO_TOOLS_PREFIXES
 from components.third_party.llm.enums import (
     LLMErrorKind,
     LLMMessageRole,
@@ -28,10 +29,6 @@ _SDK_ERRORS = SDKErrors(
     status=openai.APIStatusError,
     validation=openai.APIResponseValidationError,
 )
-
-
-# Reasoning models of the first generation reject the tools parameter.
-_NO_TOOLS_PREFIXES = ("o1-mini", "o1-preview", "gpt-3.5-turbo-instruct")
 
 
 def _to_messages(request: LLMRequestSchema) -> list[dict[str, Any]]:
@@ -144,7 +141,7 @@ class OpenAIProvider(BaseLLMProvider):
         await self._client.close()
 
     def supports_tools(self, model: str) -> bool:
-        return not model.lower().startswith(_NO_TOOLS_PREFIXES)
+        return not model.lower().startswith(OPENAI_NO_TOOLS_PREFIXES)
 
     async def generate(self, request: LLMRequestSchema) -> LLMResponseSchema:
         self.ensure_tools_supported(request)

@@ -9,12 +9,12 @@ import httpx2
 import pytest
 from anthropic.resources.messages import AsyncMessages
 
+from components.third_party.llm.constants import (
+    ANTHROPIC_DEFAULT_MAX_TOKENS,
+)
 from components.third_party.llm.enums import LLMErrorKind, ProviderName
 from components.third_party.llm.exceptions import LLMProviderError
-from components.third_party.llm.providers.anthropic import (
-    DEFAULT_MAX_TOKENS,
-    AnthropicProvider,
-)
+from components.third_party.llm.providers.anthropic import AnthropicProvider
 from components.third_party.llm.schemas import LLMRequestSchema
 
 REQUEST = LLMRequestSchema(model="claude-test", prompt="SECRET-PROMPT")
@@ -75,8 +75,8 @@ async def test_success_maps_all_fields() -> None:
     assert result.latency_ms >= 0
     kwargs = create.call_args.kwargs
     assert kwargs["timeout"] == 60.0
-    assert kwargs["max_tokens"] == DEFAULT_MAX_TOKENS
-    assert result.effective_max_tokens == DEFAULT_MAX_TOKENS
+    assert kwargs["max_tokens"] == ANTHROPIC_DEFAULT_MAX_TOKENS
+    assert result.effective_max_tokens == ANTHROPIC_DEFAULT_MAX_TOKENS
     assert "temperature" not in kwargs
     assert "extra_body" not in kwargs
     assert "system" not in kwargs

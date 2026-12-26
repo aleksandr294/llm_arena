@@ -5,6 +5,10 @@ from typing import Any
 import anthropic
 from anthropic import AsyncAnthropic
 
+from components.third_party.llm.constants import (
+    ANTHROPIC_DEFAULT_MAX_TOKENS,
+    ANTHROPIC_NO_TOOLS_PREFIXES,
+)
 from components.third_party.llm.enums import (
     LLMErrorKind,
     LLMMessageRole,
@@ -26,15 +30,6 @@ _SDK_ERRORS = SDKErrors(
     status=anthropic.APIStatusError,
     validation=anthropic.APIResponseValidationError,
 )
-
-# The Messages API requires max_tokens, so a value must be sent when the
-# caller omitted it. This is the documented exception to "no invented
-# defaults" (see the llm-provider-adapters spec); the value actually used is
-# reported as effective_max_tokens on the response.
-DEFAULT_MAX_TOKENS = 4096
-
-# Legacy Claude families without the tools API.
-_NO_TOOLS_PREFIXES = ("claude-1", "claude-2", "claude-instant")
 
 
 def _to_messages(request: LLMRequestSchema) -> list[dict[str, Any]]:
@@ -120,7 +115,7 @@ class AnthropicProvider(BaseLLMProvider):
         await self._client.close()
 
     def supports_tools(self, model: str) -> bool:
-        return not model.lower().startswith(_NO_TOOLS_PREFIXES)
+        return not model.lower().startswith(ANTHROPIC_NO_TOOLS_PREFIXES)
 
     async def generate(self, request: LLMRequestSchema) -> LLMResponseSchema:
         self.ensure_tools_supported(request)
@@ -142,7 +137,7 @@ class AnthropicProvider(BaseLLMProvider):
                 for tool in request.tools
             ]
 
-        max_tokens = request.max_tokens or DEFAULT_MAX_TOKENS
+        max_tokens = request.max_tokens or ANTHROPIC_DEFAULT_MAX_TOKENS
         call: dict[str, Any] = {
             "model": request.model,
             "messages": _to_messages(request),
