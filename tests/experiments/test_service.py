@@ -713,3 +713,141 @@ async def test_batched_rendering_matches_single_batch(
 
     assert await _prompts(2) == await _prompts(500)
     assert len(await _prompts(2)) == 10
+
+
+# --- MCP tool snapshot ---------------------------------------------------
+
+
+def _tools() -> list[Any]:
+    from components.third_party.mcp.schemas import McpToolSchema
+
+    return [
+        McpToolSchema(
+            name="a", description="da", input_schema={"type": "object"}
+        ),
+        McpToolSchema(name="b", description=None, input_schema={}),
+    ]
+
+
+async def _mcp_server(
+    factory: Factory, organization_id: uuid.UUID | None, active: bool = True
+) -> uuid.UUID:
+    from components.mcp_servers.models import McpServer
+
+    async with factory() as s:
+        server = McpServer(
+            organization_id=organization_id,
+            name="srv",
+            name_lower=f"srv-{uuid.uuid4()}",
+            url="https://user:SECRET-URL@example.com/mcp",
+            transport="streamable_http",
+            is_active=active,
+        )
+        s.add(server)
+        await s.commit()
+        return server.id
+
+
+async def _create_with_mcp(
+    factory: Factory,
+    server_id: uuid.UUID,
+    owner: Any,
+    tools: list[str],
+    lister: Any = None,
+) -> Experiment:
+    from components.experiments.schemas import McpServerRefSchema
+
+    async def default_lister(server: Any) -> list[Any]:
+        return _tools()
+
+    dataset_id = await make_dataset(factory, 1, owner)
+    data = create_data(dataset_id)
+    data.config.mcp_servers = [
+        McpServerRefSchema(server_id=server_id, allowed_tools=tools)
+    ]
+    async with factory() as s:
+        service = build_experiment_service(
+            s, FakeLLM().as_service(), Enqueued(), lister or default_lister
+        )
+        experiment = await service.create(owner, data)
+        await s.commit()
+        return experiment
+
+
+async def test_mcp_snapshot_frozen_without_secrets(
+    session_factory: Factory,
+) -> None:
+    owner = await seed_principal(session_factory)
+    server_id = await _mcp_server(session_factory, owner.organization_id)
+    experiment = await _create_with_mcp(
+        session_factory, server_id, owner, ["b"]
+    )
+    snap = experiment.config["mcp_snapshot"]
+    assert [t["name"] for t in snap[0]["tools"]] == ["b"]
+    assert len(snap[0]["tools"][0]["hash"]) == 64
+    assert "SECRET-URL" not in str(experiment.config)
+    assert "url" not in snap[0]
+
+
+async def test_mcp_unknown_tool_rejected(session_factory: Factory) -> None:
+    owner = await seed_principal(session_factory)
+    server_id = await _mcp_server(session_factory, owner.organization_id)
+    with pytest.raises(ExperimentValidationError) as info:
+        await _create_with_mcp(session_factory, server_id, owner, ["zzz"])
+    assert info.value.field == "config.mcp_servers.0.allowed_tools"
+
+
+async def test_mcp_foreign_or_inactive_server_rejected(
+    session_factory: Factory,
+) -> None:
+    owner = await seed_principal(session_factory)
+    other = await seed_principal(session_factory)
+    foreign = await _mcp_server(session_factory, other.organization_id)
+    inactive = await _mcp_server(
+        session_factory, owner.organization_id, active=False
+    )
+    for server_id in (foreign, inactive, uuid.uuid4()):
+        with pytest.raises(ExperimentValidationError) as info:
+            await _create_with_mcp(session_factory, server_id, owner, ["a"])
+        assert info.value.field == "config.mcp_servers.0.server_id"
+
+
+async def test_mcp_external_server_allowed(session_factory: Factory) -> None:
+    owner = await seed_principal(session_factory)
+    server_id = await _mcp_server(session_factory, None)
+    experiment = await _create_with_mcp(
+        session_factory, server_id, owner, ["a"]
+    )
+    assert experiment.config["mcp_snapshot"][0]["server_id"] == str(server_id)
+
+
+async def test_mcp_listing_failure_reports_kind_only(
+    session_factory: Factory,
+) -> None:
+    from components.third_party.mcp.exceptions import McpAuthError
+
+    async def failing(server: Any) -> list[Any]:
+        raise McpAuthError("token=HUNTER2")
+
+    owner = await seed_principal(session_factory)
+    server_id = await _mcp_server(session_factory, owner.organization_id)
+    with pytest.raises(ExperimentValidationError) as info:
+        await _create_with_mcp(
+            session_factory, server_id, owner, ["a"], failing
+        )
+    assert "HUNTER2" not in info.value.message
+    assert "auth" in info.value.message
+
+
+async def test_mcp_without_lister_rejected(session_factory: Factory) -> None:
+    owner = await seed_principal(session_factory)
+    dataset_id = await make_dataset(session_factory, 1, owner)
+    from components.experiments.schemas import McpServerRefSchema
+
+    data = create_data(dataset_id)
+    data.config.mcp_servers = [
+        McpServerRefSchema(server_id=uuid.uuid4(), allowed_tools=["a"])
+    ]
+    async with session_factory() as s:
+        with pytest.raises(ExperimentValidationError):
+            await _service(s).create(owner, data)

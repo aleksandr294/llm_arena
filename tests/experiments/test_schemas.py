@@ -234,3 +234,53 @@ def test_models_import_alone_resolves_foreign_keys() -> None:
         check=True,
         cwd=Path(__file__).parents[2],
     )
+
+
+def _ref(**overrides: Any) -> dict[str, Any]:
+    return {
+        "server_id": str(uuid.uuid4()),
+        "allowed_tools": ["a"],
+        **overrides,
+    }
+
+
+def test_mcp_defaults() -> None:
+    config = ExperimentCreateSchema.model_validate(_payload()).config
+    assert config.mcp_servers == []
+    assert config.max_tool_rounds == 5
+    assert config.mcp_snapshot == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"mcp_servers": [_ref(allowed_tools=[])]},
+        {"mcp_servers": [{"server_id": str(uuid.uuid4())}]},
+        {"mcp_servers": [_ref(allowed_tools=["a", "a"])]},
+        {"mcp_servers": [_ref(allowed_tools=[""])]},
+        {"max_tool_rounds": 0},
+        {"max_tool_rounds": 21},
+    ],
+)
+def test_mcp_config_rejected(overrides: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ExperimentCreateSchema.model_validate(
+            _payload(config=_config(**overrides))
+        )
+
+
+def test_duplicate_mcp_servers_rejected() -> None:
+    ref = _ref()
+    with pytest.raises(ValidationError):
+        ExperimentCreateSchema.model_validate(
+            _payload(config=_config(mcp_servers=[ref, ref]))
+        )
+
+
+def test_tool_hash_is_stable_and_sensitive() -> None:
+    from components.core.utils import tool_hash
+
+    a = tool_hash("t", "d", {"x": 1, "y": 2})
+    assert a == tool_hash("t", "d", {"y": 2, "x": 1})
+    assert a != tool_hash("t", "d2", {"x": 1, "y": 2})
+    assert a != tool_hash("t", "d", {"x": 1})
