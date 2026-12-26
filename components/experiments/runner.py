@@ -385,7 +385,11 @@ class ExperimentRunner:
                     system_prompt=config.system_prompt,
                     temperature=config.temperature,
                     max_tokens=config.max_tokens,
-                    timeout_seconds=min(config.timeout_seconds, remaining),
+                    timeout_seconds=(
+                        min(config.timeout_seconds, remaining)
+                        if tools.tools
+                        else config.timeout_seconds
+                    ),
                     **extra,
                 )
                 self._record_model_metrics(work.target, response)
