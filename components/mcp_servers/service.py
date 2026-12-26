@@ -175,53 +175,19 @@ class McpServerService:
         raised. The database is released before the slow remote call."""
         server = await self.get_visible(principal, server_id)
         try:
-            credentials = self.decrypt_credentials(server)
+            mcp = await self.open_connection(server)
         except (
             CredentialDecryptionError,
             CredentialEncryptionNotConfiguredError,
         ):
             return _failure(McpTestFailureKind.CREDENTIALS_UNAVAILABLE)
-        url = server.url
-        transport = ClientTransport(server.transport)
-        auth_type = server.auth_type
-        auth_parameters = dict(server.auth_params)
-        additional = dict(server.additional_args)
-        secret_args: dict[str, Any] = credentials.secret_args.get_secret_value()
-        secret = credentials.secret
-        # Read-only operation: end the transaction so no connection is held
-        # while the remote server answers.
-        await self.session.rollback()
-
-        try:
-            validated = await validate_mcp_url(
-                url,
-                dev_http_hosts=self._dev_http_hosts,
-                resolver=self._resolver,
-            )
-            headers = build_headers(
-                CLIENT_AUTH[McpAuthType(auth_type)], auth_parameters, secret
-            )
-            for source in (additional, secret_args):
-                headers.update(source.get("headers") or {})
-            query = {
-                **(additional.get("query_params") or {}),
-                **(secret_args.get("query_params") or {}),
-            }
-            timeout = float(
-                secret_args.get(
-                    "timeout_seconds",
-                    additional.get("timeout_seconds", DEFAULT_TEST_TIMEOUT),
-                )
-            )
-            if self._connection_factory is None:
-                raise McpError("no client configured")
-            mcp = self._connection_factory(
-                _with_query(validated.url, query), transport, headers, timeout
-            )
         except McpUrlRejectedError:
             return _failure(McpTestFailureKind.URL_REJECTED)
         except McpError as exc:
             return _failure(McpTestFailureKind(exc.kind.value))
+        # Read-only operation: end the transaction so no connection is held
+        # while the remote server answers.
+        await self.session.rollback()
 
         try:
             tools = await mcp.list_tools()
@@ -239,6 +205,46 @@ class McpServerService:
                 )
                 for t in tools
             ],
+        )
+
+    async def open_connection(self, server: McpServer) -> McpService:
+        """Build the (not yet connected) MCP service of ``server`` with its
+        decrypted credentials. Raises the credential errors,
+        ``McpUrlRejectedError`` or ``McpError``. The caller owns the
+        transaction and must end it before the remote call; the returned
+        service must be closed with ``aclose``."""
+        credentials = self.decrypt_credentials(server)
+        url = server.url
+        transport = ClientTransport(server.transport)
+        auth_type = server.auth_type
+        auth_parameters = dict(server.auth_params)
+        additional = dict(server.additional_args)
+        secret_args: dict[str, Any] = credentials.secret_args.get_secret_value()
+        secret = credentials.secret
+        validated = await validate_mcp_url(
+            url,
+            dev_http_hosts=self._dev_http_hosts,
+            resolver=self._resolver,
+        )
+        headers = build_headers(
+            CLIENT_AUTH[McpAuthType(auth_type)], auth_parameters, secret
+        )
+        for source in (additional, secret_args):
+            headers.update(source.get("headers") or {})
+        query = {
+            **(additional.get("query_params") or {}),
+            **(secret_args.get("query_params") or {}),
+        }
+        timeout = float(
+            secret_args.get(
+                "timeout_seconds",
+                additional.get("timeout_seconds", DEFAULT_TEST_TIMEOUT),
+            )
+        )
+        if self._connection_factory is None:
+            raise McpError("no client configured")
+        return self._connection_factory(
+            _with_query(validated.url, query), transport, headers, timeout
         )
 
     async def _get_managed(
