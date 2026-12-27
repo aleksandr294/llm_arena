@@ -4,6 +4,9 @@ Rows are read in keyset-paginated batches (one short session each), so
 memory is bounded by ``EXPORT_BATCH_SIZE`` rather than the experiment size.
 Stored text is only passed through the ``json`` and ``csv`` encoders. Logs
 carry the experiment id, format and row counts, never exported content.
+Every row carries the tool-call counts of its result; the JSON export with
+responses also carries the trace, read per chunk of
+``TRACE_CHUNK_SIZE`` results so its memory stays bounded too.
 """
 
 import csv
@@ -17,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from pydantic import ValidationError
-from sqlalchemy import Select, Text, literal, select, tuple_
+from sqlalchemy import Select, Text, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from components.core.database import SessionScope
@@ -25,7 +28,11 @@ from components.core.schemas import Principal
 from components.evaluation.models import EvaluationResult
 from components.evaluation.schemas import parse_evaluator_config
 from components.experiments.exceptions import ExperimentNotFoundError
-from components.experiments.models import Experiment, ExperimentResult
+from components.experiments.models import (
+    Experiment,
+    ExperimentResult,
+    ExperimentToolCall,
+)
 from components.metrics.schemas import ComparisonSchema
 from components.metrics.service import MetricsService
 from components.metrics.utils import neutralize
@@ -33,7 +40,11 @@ from components.metrics.utils import neutralize
 logger = logging.getLogger(__name__)
 
 EXPORT_BATCH_SIZE = 500
+# Results whose full trace is held in memory at once (each trace is at most
+# ``MAX_STORED_TOOL_CALLS`` bounded entries).
+TRACE_CHUNK_SIZE = 20
 _R = ExperimentResult
+_T = ExperimentToolCall
 MetricsServiceFactory = Callable[[AsyncSession], MetricsService]
 
 
@@ -76,6 +87,12 @@ class ExportRow:
     evaluations: dict[str, str]
     rendered_prompt: str | None
     response_text: str | None
+    tool_calls: int = 0
+    tool_errors: int = 0
+    # Sum over the result's calls; None without calls.
+    tool_latency_ms: float | None = None
+    # Not exported; identifies the result to read its trace.
+    result_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +239,8 @@ async def _read_batch(
     )
     for result_id, evaluator_id, status in outcomes.all():
         evaluations[result_id][evaluator_id] = status
+    tools = await _tool_counts(session, [r.id for r in rows])
+    no_calls: tuple[int, int, float | None] = (0, 0, None)
     batch = [
         ExportRow(
             case_position=r.case_position,
@@ -238,14 +257,79 @@ async def _read_batch(
             evaluations=evaluations.get(r.id, {}),
             rendered_prompt=r.rendered_prompt,
             response_text=r.response_text,
+            tool_calls=calls,
+            tool_errors=errors,
+            tool_latency_ms=latency,
+            result_id=r.id,
         )
         for r in rows
+        for calls, errors, latency in (tools.get(r.id, no_calls),)
     ]
     tail = rows[-1]
     return batch, (tail.case_position, tail.provider, tail.model, tail.id)
 
 
-def _json_row(row: ExportRow, include_text: bool) -> dict[str, Any]:
+async def _tool_counts(
+    session: AsyncSession, result_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, tuple[int, int, float | None]]:
+    """``(calls, errors, summed latency)`` per result that has calls."""
+    rows = await session.execute(
+        select(
+            _T.result_id,
+            func.count(),
+            func.count().filter(_T.is_error.is_(True)),
+            func.sum(_T.latency_ms),
+        )
+        .where(_T.result_id.in_(result_ids))
+        .group_by(_T.result_id)
+    )
+    return {r[0]: (r[1], r[2], r[3]) for r in rows.all()}
+
+
+async def _read_traces(
+    scope: SessionScope, result_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """The trace of each result, in call order (one short session)."""
+    traces: defaultdict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
+    async with scope() as session:
+        rows = await session.execute(
+            select(
+                _T.result_id,
+                _T.round,
+                _T.position,
+                _T.tool,
+                _T.arguments,
+                _T.arguments_truncated,
+                _T.output,
+                _T.output_truncated,
+                _T.is_error,
+                _T.latency_ms,
+            )
+            .where(_T.result_id.in_(result_ids))
+            .order_by(_T.result_id, _T.round, _T.position)
+        )
+        for r in rows.all():
+            traces[r.result_id].append(
+                {
+                    "round": r.round,
+                    "position": r.position,
+                    "tool": r.tool,
+                    "arguments": r.arguments,
+                    "arguments_truncated": r.arguments_truncated,
+                    "output": r.output,
+                    "output_truncated": r.output_truncated,
+                    "is_error": r.is_error,
+                    "latency_ms": r.latency_ms,
+                }
+            )
+    return traces
+
+
+def _json_row(
+    row: ExportRow,
+    include_text: bool,
+    trace: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     item: dict[str, Any] = {
         "case_position": row.case_position,
         "provider": row.provider,
@@ -258,6 +342,9 @@ def _json_row(row: ExportRow, include_text: bool) -> dict[str, Any]:
         "total_tokens": row.total_tokens,
         "error_kind": row.error_kind,
         "response_truncated": row.response_truncated,
+        "tool_calls": row.tool_calls,
+        "tool_errors": row.tool_errors,
+        "tool_latency_ms": row.tool_latency_ms,
         "evaluations": [
             {"evaluator_id": k, "status": v}
             for k, v in sorted(row.evaluations.items())
@@ -266,7 +353,37 @@ def _json_row(row: ExportRow, include_text: bool) -> dict[str, Any]:
     if include_text:
         item["rendered_prompt"] = row.rendered_prompt
         item["response_text"] = row.response_text
+        item["tool_trace"] = trace or []
     return item
+
+
+async def _json_chunks(
+    scope: SessionScope, batch: list[ExportRow], include_text: bool
+) -> AsyncIterator[str]:
+    """The encoded rows of a batch; with text, in chunks that each read the
+    trace of ``TRACE_CHUNK_SIZE`` results."""
+    if not include_text:
+        yield ", ".join(json.dumps(_json_row(r, False)) for r in batch)
+        return
+    for start in range(0, len(batch), TRACE_CHUNK_SIZE):
+        chunk = batch[start : start + TRACE_CHUNK_SIZE]
+        # Only results that called tools need a trace read.
+        with_calls = [
+            r.result_id
+            for r in chunk
+            if r.tool_calls and r.result_id is not None
+        ]
+        traces = await _read_traces(scope, with_calls) if with_calls else {}
+        yield ", ".join(
+            json.dumps(
+                _json_row(
+                    r,
+                    True,
+                    traces.get(r.result_id) if r.result_id else None,
+                )
+            )
+            for r in chunk
+        )
 
 
 async def json_stream(
@@ -280,13 +397,13 @@ async def json_stream(
     try:
         head = json.dumps(context.header)
         yield head[:-1] + ', "results": ['
+        written = False
         async for batch in iter_rows(
             scope, context.experiment_id, include_responses
         ):
-            chunk = ", ".join(
-                json.dumps(_json_row(r, include_responses)) for r in batch
-            )
-            yield (", " if count else "") + chunk
+            async for chunk in _json_chunks(scope, batch, include_responses):
+                yield (", " if written else "") + chunk
+                written = True
             count += len(batch)
         yield "]}"
     except Exception as exc:
@@ -317,6 +434,9 @@ def csv_columns(context: ExportContext, include_responses: bool) -> list[str]:
         "total_tokens",
         "error_kind",
         "response_truncated",
+        "tool_calls",
+        "tool_errors",
+        "tool_latency_ms",
         *(f"eval:{e}" for e in context.evaluator_ids),
     ]
     if include_responses:
@@ -343,6 +463,9 @@ def _csv_row(
         _cell(row.total_tokens),
         neutralize(_cell(row.error_kind)),
         "true" if row.response_truncated else "false",
+        _cell(row.tool_calls),
+        _cell(row.tool_errors),
+        _cell(row.tool_latency_ms),
         *(neutralize(_cell(row.evaluations.get(e))) for e in evaluator_ids),
     ]
     if include_responses:

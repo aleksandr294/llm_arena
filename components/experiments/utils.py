@@ -1,10 +1,13 @@
-"""Pure helpers: prompt rendering and final-status derivation.
+"""Pure helpers: prompt rendering, final-status derivation and the
+sanitizing and bounds of untrusted stored text.
 
 Kept free of I/O so they are unit-testable without a database or a clock.
 """
 
+import json
 import re
 from collections.abc import Mapping
+from typing import Any
 
 from components.experiments.enums import ExperimentStatus, ResultStatus
 
@@ -24,6 +27,81 @@ MAX_TOTAL_RENDERED_CHARS = 100_000_000
 _TOKEN_PATTERN = re.compile(
     re.escape(INPUT_TOKEN) + "|" + re.escape(EXPECTED_OUTPUT_TOKEN)
 )
+# PostgreSQL text and jsonb cannot hold NUL, and a lone surrogate cannot be
+# encoded as UTF-8, so either one would make a write fail.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+# Bounds of the stored tool-call trace. Tool output and arguments are
+# untrusted; the model itself received up to 20 000 characters of output
+# (see ``experiments/tools.py``), the trace keeps a prefix.
+MAX_STORED_TOOL_CALLS = 100
+MAX_STORED_TOOL_OUTPUT_CHARS = 4_000
+MAX_STORED_TOOL_ARGUMENTS_CHARS = 4_000
+TOOL_NAME_MAX = 255
+TOOL_OUTPUT_TRUNCATION_MARKER = "\n[... tool output truncated ...]"
+# Key of the stored arguments when they were cut.
+ARGUMENTS_PREVIEW_KEY = "truncated_preview"
+
+
+def sanitize_text(value: str) -> str:
+    """Drop NUL bytes and replace lone surrogates with U+FFFD."""
+    return _LONE_SURROGATE.sub("�", value.replace("\x00", ""))
+
+
+def bound_text(text: str, limit: int, marker: str) -> tuple[str, bool]:
+    """Make the text storable and fit ``limit`` characters, marker
+    included. Returns the text and whether it was cut; storable text within
+    the limit is returned unchanged."""
+    text = sanitize_text(text)
+    if len(text) <= limit:
+        return text, False
+    keep = max(limit - len(marker), 0)
+    return (text[:keep] + marker)[:limit], True
+
+
+def bound_tool_output(text: str) -> tuple[str, bool]:
+    """Storable prefix of a tool output and whether it was cut."""
+    return bound_text(
+        text, MAX_STORED_TOOL_OUTPUT_CHARS, TOOL_OUTPUT_TRUNCATION_MARKER
+    )
+
+
+def bound_tool_name(name: str) -> str:
+    return sanitize_text(name)[:TOOL_NAME_MAX]
+
+
+def _sanitize_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return sanitize_text(value)
+    if isinstance(value, Mapping):
+        return {
+            sanitize_text(str(k)): _sanitize_json(v) for k, v in value.items()
+        }
+    if isinstance(value, list | tuple):
+        return [_sanitize_json(v) for v in value]
+    return value
+
+
+def bound_tool_arguments(
+    arguments: Mapping[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Storable tool arguments and whether they were replaced by a preview.
+
+    Keys and string values are sanitized. Arguments whose JSON encoding
+    exceeds the limit, or that cannot be encoded as strict JSON (too deep,
+    non-finite numbers), are stored as ``{"truncated_preview": <prefix of
+    the encoding>}``."""
+    try:
+        cleaned = _sanitize_json(arguments)
+        encoded = json.dumps(cleaned, allow_nan=False, ensure_ascii=False)
+    except (RecursionError, ValueError, TypeError):
+        # ``repr`` of a too-deep value may recurse too; only say why.
+        return {ARGUMENTS_PREVIEW_KEY: "(arguments not storable)"}, True
+    if len(encoded) <= MAX_STORED_TOOL_ARGUMENTS_CHARS:
+        return dict(cleaned), False
+    return {
+        ARGUMENTS_PREVIEW_KEY: encoded[:MAX_STORED_TOOL_ARGUMENTS_CHARS]
+    }, True
 
 
 def render_prompt(

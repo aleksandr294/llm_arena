@@ -152,3 +152,17 @@ When `config.mcp_servers` is set, the runner executes the tools the model reques
 - A failing tool call (tool error, MCP error, tool outside the allowlist) is returned to the model as an error message; it does not fail the result.
 - Token usage and latency are summed over the turns; token counts are unknown if any turn did not report them.
 - **Only read-only (idempotent) tools are supported.** A provider retry continues the same conversation, but a task redelivery or lease reclaim restarts the result and calls the tools again.
+
+### Tool-call trace
+
+Every executed tool call is stored in `experiment_tool_calls` in the same transaction as the outcome, for succeeded, failed and interrupted results: `round` (from 1), `position` within the round (from 0), `tool`, `arguments`, `output`, `is_error` (tool error, MCP error, tool outside the allowlist or a call cut by the deadline) and the measured `latency_ms`.
+
+```bash
+# trace of one result, in call order (limit 1-100, offset)
+curl -H "Authorization: Bearer $TOKEN" \
+  "$API/api/v1/experiments/$EXPERIMENT_ID/results/$RESULT_ID/tool-calls"
+```
+
+- Access follows the experiment; a result of another experiment is 404.
+- The trace content is untrusted: NUL bytes are removed and lone surrogates replaced, `output` keeps at most 4 000 characters (`output_truncated: true` when cut; the model itself received up to 20 000), and arguments whose JSON is longer than 4 000 characters are stored as `{"truncated_preview": "..."}` with `arguments_truncated: true`. At most 100 calls are stored per result; later calls still run and reach the model, and the worker logs only how many were dropped.
+- Only the run that stored the outcome keeps its trace: a later run replaces it and `retry-failed` clears it.

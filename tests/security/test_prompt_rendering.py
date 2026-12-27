@@ -182,6 +182,10 @@ def test_render_helpers_import_no_repository_or_io_module() -> None:
     # Whole-module allow list: the helpers are pure on purpose.
     allowed = {
         "re",
+        # ``json`` encodes tool arguments in memory to bound their size;
+        # ``typing`` is annotations only. Neither does I/O.
+        "json",
+        "typing",
         "collections.abc",
         "components.experiments.enums",
     }

@@ -197,6 +197,34 @@ class ExperimentResultPageSchema(BaseModel):
     offset: int
 
 
+class ExperimentToolCallSchema(BaseModel):
+    """One stored tool call. ``tool``, ``arguments`` and ``output`` are
+    untrusted text from the model and the tool server; ``output`` is a
+    bounded prefix of what the model received."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    result_id: uuid.UUID
+    round: int
+    position: int
+    tool: str
+    arguments: dict[str, Any]
+    arguments_truncated: bool
+    output: str
+    output_truncated: bool
+    is_error: bool
+    latency_ms: float
+    created_at: datetime
+
+
+class ExperimentToolCallPageSchema(BaseModel):
+    items: list[ExperimentToolCallSchema]
+    total: int
+    limit: int
+    offset: int
+
+
 class ExperimentEnqueueSchema(BaseModel):
     """Response of start and retry-failed. ``enqueued`` counts submitted
     tasks, not completed results."""

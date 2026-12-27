@@ -34,6 +34,7 @@ from components.experiments.schemas import ExperimentConfigSchema
 from components.metrics.repository import (
     MetricsRepository,
     TargetAggregate,
+    ToolAggregate,
 )
 from components.metrics.schemas import (
     CaseEvaluationSchema,
@@ -51,6 +52,8 @@ from components.metrics.schemas import (
     TargetCostSchema,
     TokenSumSchema,
     TokenUsageSchema,
+    ToolLatencySchema,
+    ToolUsageSchema,
 )
 
 logger = logging.getLogger(__name__)
@@ -120,6 +123,7 @@ class MetricsService:
         aggregates = await self._metrics.target_aggregates(experiment_id)
         kinds = await self._metrics.error_kinds(experiment_id)
         outcomes = await self._metrics.evaluator_outcomes(experiment_id)
+        tool_aggregates = await self._metrics.tool_aggregates(experiment_id)
         evaluators = self._evaluator_config(experiment).evaluators
         # Targets come from the frozen config so a target without results
         # still appears.
@@ -163,6 +167,7 @@ class MetricsService:
                         for e in evaluators
                     ],
                     cost=self._cost(pricing, provider, target.model, agg),
+                    tools=self._tools(tool_aggregates.get(key)),
                 )
             )
         return ComparisonSchema(
@@ -270,6 +275,24 @@ class MetricsService:
             median_ms=agg.latency_median,
             p95_ms=agg.latency_p95,
             max_ms=agg.latency_max,
+        )
+
+    @staticmethod
+    def _tools(agg: ToolAggregate | None) -> ToolUsageSchema:
+        if agg is None:
+            return ToolUsageSchema()
+        return ToolUsageSchema(
+            calls=agg.calls,
+            errors=agg.errors,
+            error_rate=_rate(agg.errors, agg.calls),
+            results_with_calls=agg.results_with_calls,
+            latency=ToolLatencySchema(
+                min_ms=agg.latency_min,
+                mean_ms=agg.latency_mean,
+                median_ms=agg.latency_median,
+                p95_ms=agg.latency_p95,
+                max_ms=agg.latency_max,
+            ),
         )
 
     @staticmethod

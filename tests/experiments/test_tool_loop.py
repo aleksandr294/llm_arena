@@ -9,6 +9,7 @@ import pytest
 
 from components.core.database import SessionScope
 from components.core.utils import tool_hash
+from components.experiments import runner as runner_module
 from components.experiments.enums import ResultStatus
 from components.experiments.runner import ExperimentRunner, _Progress, _Work
 from components.experiments.schemas import (
@@ -16,6 +17,7 @@ from components.experiments.schemas import (
     McpServerSnapshotSchema,
     McpToolSnapshotSchema,
 )
+from components.experiments.utils import MAX_STORED_TOOL_OUTPUT_CHARS
 from components.third_party.llm.enums import LLMErrorKind, ProviderName
 from components.third_party.llm.schemas import (
     LLMToolCallSchema,
@@ -361,3 +363,92 @@ async def test_per_server_semaphore_bounds_tool_calls() -> None:
     await asyncio.gather(*(one() for _ in range(4)))
     assert mcp.max_in_flight == 2
     assert mcp.closed == 4
+
+
+# --- tool-call trace -------------------------------------------------------
+
+
+async def test_trace_records_each_call_in_order() -> None:
+    mcp = FakeMcp(
+        results=[
+            McpToolResultSchema(tool_name="read", text="one"),
+            McpToolResultSchema(tool_name="read", text="bad", is_error=True),
+            McpToolResultSchema(tool_name="read", text="three"),
+        ]
+    )
+    llm = FakeLLM(
+        [
+            _asks(_call(1), _call(2)),
+            _asks(_call(3), _call(4, name="other")),
+            response("final"),
+        ]
+    )
+    runner, _ = _runner(llm, {SERVER: mcp})
+    progress = _Progress(1)
+    outcome = await runner._execute(_work(), progress)
+    assert outcome.status == ResultStatus.SUCCEEDED
+    trace = progress.trace
+    assert [(e.round, e.position, e.tool) for e in trace] == [
+        (1, 0, "read"),
+        (1, 1, "read"),
+        (2, 0, "read"),
+        (2, 1, "other"),
+    ]
+    assert [e.output for e in trace[:3]] == ["one", "bad", "three"]
+    assert [e.is_error for e in trace] == [False, True, False, True]
+    assert trace[0].arguments == {"p": 1}
+    assert "not available" in trace[3].output
+    assert all(e.latency_ms >= 0 for e in trace)
+    assert not any(e.output_truncated or e.arguments_truncated for e in trace)
+
+
+async def test_trace_keeps_calls_of_a_failed_result() -> None:
+    llm = FakeLLM([_asks(_call(1)), _asks(_call(2))])
+    runner, _ = _runner(llm, {SERVER: FakeMcp()})
+    progress = _Progress(1)
+    outcome = await runner._execute(_work(max_tool_rounds=1), progress)
+    assert outcome.fields["error_kind"] == "tool_rounds_exceeded"
+    assert [e.round for e in progress.trace] == [1]
+
+
+async def test_trace_records_the_call_cut_by_the_deadline() -> None:
+    llm = FakeLLM([_asks(_call())])
+    runner, _ = _runner(llm, {SERVER: FakeMcp(delay=5)})
+    progress = _Progress(1)
+    work = _work(timeout_seconds=0.05, max_tool_rounds=1)
+    outcome = await runner._execute(work, progress)
+    assert outcome.fields["error_kind"] == "timeout"
+    (entry,) = progress.trace
+    assert entry.is_error
+    assert entry.output == runner_module.DEADLINE_TOOL_OUTPUT
+    assert entry.latency_ms > 0
+
+
+async def test_trace_bounds_output_and_counts_dropped_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_module, "MAX_STORED_TOOL_CALLS", 2)
+    big = "x" * (MAX_STORED_TOOL_OUTPUT_CHARS + 100)
+    mcp = FakeMcp(results=[McpToolResultSchema(tool_name="read", text=big)])
+    llm = FakeLLM([_asks(_call(1), _call(2), _call(3)), response("ok")])
+    runner, _ = _runner(llm, {SERVER: mcp})
+    progress = _Progress(1)
+    await runner._execute(_work(), progress)
+    assert len(mcp.calls) == 3  # every call still runs
+    assert len(progress.trace) == 2
+    assert progress.dropped_calls == 1
+    first = progress.trace[0]
+    assert first.output_truncated
+    assert len(first.output) == MAX_STORED_TOOL_OUTPUT_CHARS
+
+
+def test_with_trace_attaches_progress_to_outcome() -> None:
+    progress = _Progress(1)
+    call = _call()
+    progress.record(1, 0, call, "out", False, 1.0)
+    outcome = runner_module._with_trace(
+        ExperimentRunner._failure("x", "y", 1), progress
+    )
+    assert [e.output for e in outcome.trace] == ["out"]
+    # The fallback write has no trace.
+    assert ExperimentRunner._failure("x", "y", 1).trace == ()

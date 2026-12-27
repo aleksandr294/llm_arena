@@ -15,11 +15,12 @@ from sqlalchemy.sql.elements import FunctionFilter
 
 from components.evaluation.models import EvaluationResult
 from components.experiments.enums import ResultStatus
-from components.experiments.models import ExperimentResult
+from components.experiments.models import ExperimentResult, ExperimentToolCall
 
 TargetKey = tuple[str, str]
 
 _R = ExperimentResult
+_T = ExperimentToolCall
 _SUCCEEDED = ResultStatus.SUCCEEDED.value
 UNKNOWN_ERROR_KIND = "unknown"
 
@@ -48,6 +49,21 @@ class TargetAggregate:
     paired_count: int
     paired_input_sum: int | None
     paired_output_sum: int | None
+
+
+@dataclass(frozen=True)
+class ToolAggregate:
+    """Over every stored tool call of a target, whatever the result
+    status (failed results called tools too)."""
+
+    calls: int
+    errors: int
+    results_with_calls: int
+    latency_min: float | None
+    latency_mean: float | None
+    latency_median: float | None
+    latency_p95: float | None
+    latency_max: float | None
 
 
 @dataclass(frozen=True)
@@ -157,6 +173,43 @@ class MetricsRepository:
                 paired_count=r[19],
                 paired_input_sum=_int(r[20]),
                 paired_output_sum=_int(r[21]),
+            )
+            for r in rows
+        }
+
+    async def tool_aggregates(
+        self, experiment_id: uuid.UUID
+    ) -> dict[TargetKey, ToolAggregate]:
+        """Tool-call counts, errors and latency per target. Targets without
+        tool calls are absent."""
+        stmt = (
+            select(
+                _R.provider,
+                _R.model,
+                func.count(_T.id),
+                func.count(_T.id).filter(_T.is_error.is_(True)),
+                func.count(func.distinct(_T.result_id)),
+                func.min(_T.latency_ms),
+                func.avg(_T.latency_ms),
+                func.percentile_cont(0.5).within_group(_T.latency_ms),
+                func.percentile_cont(0.95).within_group(_T.latency_ms),
+                func.max(_T.latency_ms),
+            )
+            .join(_R, _R.id == _T.result_id)
+            .where(_R.experiment_id == experiment_id)
+            .group_by(_R.provider, _R.model)
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return {
+            (r[0], r[1]): ToolAggregate(
+                calls=r[2],
+                errors=r[3],
+                results_with_calls=r[4],
+                latency_min=r[5],
+                latency_mean=r[6],
+                latency_median=r[7],
+                latency_p95=r[8],
+                latency_max=r[9],
             )
             for r in rows
         }

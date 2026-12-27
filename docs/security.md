@@ -471,7 +471,8 @@ Dataset text, model output and provider errors are untrusted. The shared
 hostile corpus in `tests/security/helpers.py` (template syntax, placeholder
 smuggling, prompt injection, formula prefixes, huge and deeply nested values)
 is run against every sink: prompt rendering, the runner, the API, JSON and CSV
-export, the admin panel, logs and the evaluators. Any future LLM-as-a-judge
+export, the admin panel, logs, the evaluators and the stored MCP tool-call
+trace (tool names, arguments and outputs, `tests/security/test_tool_trace.py`). Any future LLM-as-a-judge
 feature must reuse that corpus: a judge receives model output as input, so it
 is a new sink, and its prompt rendering, stored verdicts, logs and exports
 need the same hostile-input tests before it lands. A judge's own output is
