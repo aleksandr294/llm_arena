@@ -217,7 +217,7 @@ async def test_csv_export_parses_back(
     assert first[11:14] == ["0", "0", ""]
     assert first[14:16] == ["passed", "failed"]
     assert first[16] == TRICKY
-    assert all(len(r) == 14 for r in table)
+    assert all(len(r) == 17 for r in table)
 
 
 async def test_csv_unknowns_are_empty_and_responses_optional(
