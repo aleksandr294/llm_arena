@@ -16,6 +16,7 @@ from components.core.utils import (
     reject_nul_deep,
     validate_metadata_bounds,
 )
+from components.datasets.constants import MAX_EXPECTED_TOOL_CALLS
 
 NAME_MAX = 255
 DESCRIPTION_MAX = 2000
@@ -47,9 +48,6 @@ MetadataDict = Annotated[
     AfterValidator(validate_metadata_bounds),
     AfterValidator(reject_nul_deep),
 ]
-
-
-MAX_EXPECTED_TOOL_CALLS = 20
 
 
 class ExpectedToolCallSchema(BaseModel):
