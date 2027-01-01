@@ -9,16 +9,15 @@ import uuid
 from typing import Any
 
 from fastadmin import AdminApiException, register
-from fastadmin.models.schemas import ModelFieldWidgetSchema
 from pydantic import ValidationError
 
-from admin.core import ReadOnlyScopedAdmin, forbidden, principal_of
+from admin.core import forbidden, principal_of
 from admin.mcp_servers.admin import (
     FORM_ONLY_FIELDS,
     SECRET_ARGS_FIELD,
     SECRET_FIELD,
     SERVER_SET_FIELDS,
-    McpServerAdmin,
+    SecretFormMixin,
     auth_input,
     error_fields,
     invalid,
@@ -49,7 +48,7 @@ _CREATE_KEYS = ("name", "kind", "builtin_name", "protocol", "url", "transport")
 
 
 @register(Compressor)
-class CompressorAdmin(ReadOnlyScopedAdmin):
+class CompressorAdmin(SecretFormMixin):
     exclude = ("encrypted_credentials", "name_lower")
     list_display = ("name", "kind", "protocol", "url", "is_active")
     search_fields = ("name", "url")
@@ -66,31 +65,6 @@ class CompressorAdmin(ReadOnlyScopedAdmin):
 
     async def has_change_permission(self, user_id: Any = None) -> bool:
         return self._is_superadmin()
-
-    # The form fields are those of the MCP server panel.
-    get_model_fields_with_widget_types = (
-        McpServerAdmin.get_model_fields_with_widget_types
-    )
-    get_fields_for_serialize = McpServerAdmin.get_fields_for_serialize
-    get_writable_field_names = McpServerAdmin.get_writable_field_names
-
-    async def serialize_obj_attributes(
-        self,
-        obj: Any,
-        attributes_to_serizalize: list[ModelFieldWidgetSchema],
-        list_view: bool = False,
-    ) -> dict[str, Any]:
-        data: dict[str, Any] = await super().serialize_obj_attributes(
-            obj,
-            [
-                f
-                for f in attributes_to_serizalize
-                if f.name not in FORM_ONLY_FIELDS
-                and f.name != "encrypted_credentials"
-            ],
-            list_view=list_view,
-        )
-        return data
 
     async def save_model(
         self, id: Any, payload: dict[str, Any]

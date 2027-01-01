@@ -100,24 +100,9 @@ def auth_input(
     return auth
 
 
-@register(McpServer)
-class McpServerAdmin(ReadOnlyScopedAdmin):
-    exclude = ("encrypted_credentials", "name_lower")
-    list_display = ("name", "url", "transport", "auth_type", "is_active")
-    search_fields = ("name", "url")
-    ordering = ("name",)
-    readonly_fields = tuple(sorted(SERVER_SET_FIELDS - {"id"}))
-    form_only_fields = FORM_ONLY_FIELDS
-
-    def _is_superadmin(self) -> bool:
-        principal = principal_of(self.user)
-        return principal is not None and principal.role is Role.SUPERADMIN
-
-    async def has_add_permission(self, user_id: Any = None) -> bool:
-        return self._is_superadmin()
-
-    async def has_change_permission(self, user_id: Any = None) -> bool:
-        return self._is_superadmin()
+class SecretFormMixin(ReadOnlyScopedAdmin):
+    """Write-only secret inputs shared by the MCP server and compressor
+    panels. Not registered itself."""
 
     # --- form ---------------------------------------------------------------
 
@@ -194,6 +179,26 @@ class McpServerAdmin(ReadOnlyScopedAdmin):
         return data
 
     # --- writes -------------------------------------------------------------
+
+
+@register(McpServer)
+class McpServerAdmin(SecretFormMixin):
+    exclude = ("encrypted_credentials", "name_lower")
+    list_display = ("name", "url", "transport", "auth_type", "is_active")
+    search_fields = ("name", "url")
+    ordering = ("name",)
+    readonly_fields = tuple(sorted(SERVER_SET_FIELDS - {"id"}))
+    form_only_fields = FORM_ONLY_FIELDS
+
+    def _is_superadmin(self) -> bool:
+        principal = principal_of(self.user)
+        return principal is not None and principal.role is Role.SUPERADMIN
+
+    async def has_add_permission(self, user_id: Any = None) -> bool:
+        return self._is_superadmin()
+
+    async def has_change_permission(self, user_id: Any = None) -> bool:
+        return self._is_superadmin()
 
     async def save_model(
         self, id: Any, payload: dict[str, Any]
