@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from admin.schemas import SessionUser
+from components.compressors.models import Compressor
 from components.core.access import scope_clause
 from components.core.database import get_engine
 from components.core.enums import Role
@@ -81,11 +82,14 @@ def _organization_clause(principal: Principal) -> ColumnElement[bool]:
     return true() if principal.role is Role.SUPERADMIN else false()
 
 
-def _mcp_server_clause(principal: Principal) -> ColumnElement[bool]:
-    # Only superadmins manage MCP servers in the panel, and only the
-    # external ones; organization servers belong to their owners.
+def _mcp_server_clause(
+    principal: Principal, model: Any = McpServer
+) -> ColumnElement[bool]:
+    # Only superadmins manage MCP servers and compressors in the panel, and
+    # only the external ones; organization ones belong to their owners.
     if principal.role is Role.SUPERADMIN:
-        return McpServer.organization_id.is_(None)
+        clause: ColumnElement[bool] = model.organization_id.is_(None)
+        return clause
     return false()
 
 
@@ -109,6 +113,7 @@ def _clauses(principal: Principal) -> dict[type, ColumnElement[bool]]:
         User: _user_clause(principal),
         Organization: _organization_clause(principal),
         McpServer: _mcp_server_clause(principal),
+        Compressor: _mcp_server_clause(principal, Compressor),
     }
 
 
@@ -121,6 +126,7 @@ SCOPED_MODELS: tuple[type, ...] = (
     User,
     Organization,
     McpServer,
+    Compressor,
 )
 
 

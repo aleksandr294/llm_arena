@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection
 # Import every component's models module here so its tables are registered
 # on Base.metadata and visible to autogenerate.
 import components.auth.models
+import components.compressors.models
 import components.datasets.models
 import components.evaluation.models
 import components.experiments.models

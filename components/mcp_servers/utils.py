@@ -13,6 +13,7 @@ import math
 import re
 from collections.abc import Collection
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import ValidationError
 
@@ -180,3 +181,13 @@ def redacted_errors(exc: ValidationError) -> list[dict[str, Any]]:
             include_url=False, include_context=False, include_input=False
         )
     ]
+
+
+def with_query(url: str, params: dict[str, str]) -> str:
+    if not params:
+        return url
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True) + list(
+        params.items()
+    )
+    return urlunsplit(parts._replace(query=urlencode(query)))

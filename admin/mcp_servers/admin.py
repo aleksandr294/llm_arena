@@ -51,14 +51,14 @@ SERVER_SET_FIELDS = frozenset(
 )
 
 
-def _invalid(fields: list[str]) -> AdminApiException:
+def invalid(fields: list[str]) -> AdminApiException:
     # Pydantic messages quote the input (secrets included): name fields only.
     return AdminApiException(
         422, detail=f"Invalid value for: {', '.join(sorted(set(fields)))}."
     )
 
 
-def _json_object(payload: dict[str, Any], key: str) -> dict[str, Any] | None:
+def json_object(payload: dict[str, Any], key: str) -> dict[str, Any] | None:
     """The object under ``key``, or None when absent or empty. A string is
     parsed as JSON (the panel's text inputs)."""
     value = payload.get(key)
@@ -68,22 +68,22 @@ def _json_object(payload: dict[str, Any], key: str) -> dict[str, Any] | None:
         try:
             value = json.loads(value)
         except ValueError:
-            raise _invalid([key]) from None
+            raise invalid([key]) from None
     if not isinstance(value, dict):
-        raise _invalid([key])
+        raise invalid([key])
     return value or None
 
 
-def _non_empty_text(payload: dict[str, Any], key: str) -> str | None:
+def non_empty_text(payload: dict[str, Any], key: str) -> str | None:
     value = payload.get(key)
     if value is None or value == "":
         return None
     if not isinstance(value, str):
-        raise _invalid([key])
+        raise invalid([key])
     return value
 
 
-def _auth_input(
+def auth_input(
     auth_type: str, params: dict[str, Any], secret: str | None
 ) -> dict[str, Any]:
     """The ``auth`` object for the schemas, from the flat panel inputs."""
@@ -237,22 +237,22 @@ class McpServerAdmin(ReadOnlyScopedAdmin):
             "name": payload.get("name"),
             "url": payload.get("url"),
             "transport": payload.get("transport"),
-            "auth": _auth_input(
+            "auth": auth_input(
                 str(auth_type),
-                _json_object(payload, "auth_params") or {},
-                _non_empty_text(payload, SECRET_FIELD),
+                json_object(payload, "auth_params") or {},
+                non_empty_text(payload, SECRET_FIELD),
             ),
         }
-        additional = _json_object(payload, "additional_args")
+        additional = json_object(payload, "additional_args")
         if additional is not None:
             body["additional_args"] = additional
-        secret_args = _json_object(payload, SECRET_ARGS_FIELD)
+        secret_args = json_object(payload, SECRET_ARGS_FIELD)
         if secret_args is not None:
             body["secret_args"] = secret_args
         try:
             data = McpServerCreateSchema.model_validate(body)
         except ValidationError as exc:
-            raise _invalid(_error_fields(exc)) from None
+            raise invalid(error_fields(exc)) from None
         async with session_scope() as session:
             service = build_mcp_server_service(session, get_settings())
             # External server: no organization, whatever the payload says.
@@ -286,14 +286,14 @@ class McpServerAdmin(ReadOnlyScopedAdmin):
         additional = payload.get("additional_args")
         if additional is not None and additional != "":
             body["additional_args"] = (
-                _json_object(payload, "additional_args") or {}
+                json_object(payload, "additional_args") or {}
             )
-        secret = _non_empty_text(payload, SECRET_FIELD)
-        secret_args = _json_object(payload, SECRET_ARGS_FIELD)
+        secret = non_empty_text(payload, SECRET_FIELD)
+        secret_args = json_object(payload, SECRET_ARGS_FIELD)
         if secret_args is not None:
             body["secret_args"] = secret_args
         auth_type = str(payload.get("auth_type") or current.auth_type)
-        params = _json_object(payload, "auth_params")
+        params = json_object(payload, "auth_params")
         if params is None:
             params = dict(current.auth_params)
         # The form sends the whole row back: auth is replaced only when the
@@ -303,11 +303,11 @@ class McpServerAdmin(ReadOnlyScopedAdmin):
             or auth_type != current.auth_type
             or params != current.auth_params
         ):
-            body["auth"] = _auth_input(auth_type, params, secret)
+            body["auth"] = auth_input(auth_type, params, secret)
         try:
             data = McpServerUpdateSchema.model_validate(body)
         except ValidationError as exc:
-            raise _invalid(_error_fields(exc)) from None
+            raise invalid(error_fields(exc)) from None
         async with session_scope() as session:
             service = build_mcp_server_service(session, get_settings())
             if data.model_fields_set:
@@ -317,6 +317,6 @@ class McpServerAdmin(ReadOnlyScopedAdmin):
         return server_id
 
 
-def _error_fields(exc: ValidationError) -> list[str]:
+def error_fields(exc: ValidationError) -> list[str]:
     fields = [str(e["loc"][0]) for e in exc.errors() if e["loc"]]
     return fields or ["arguments"]

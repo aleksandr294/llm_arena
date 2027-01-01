@@ -495,6 +495,7 @@ addresses but never link-local (metadata) addresses.
 | Topic | Risk | Handling |
 | ----- | ---- | -------- |
 | SSRF through server URLs | A registered URL could point at internal services or cloud metadata | Fixed: URL guard on save and on every connection, pinned addresses (see above; `tests/mcp/test_url_guard.py`) |
+| Remote compressor answers | A remote compressor could return oversized, malformed or inflated content, or leak credentials in errors | Mitigated: capped and validated answers, fixed error messages, pinned HTTP client without redirects (`tests/compressors/test_compression.py`); [Compressors](compressors.md) |
 | Secrets | Server credentials or tool arguments leaking through responses, logs or evaluator details | Mitigated: credentials encrypted at rest and redacted in API errors (`tests/mcp_servers/test_api_redaction.py`); tool evaluator details carry reason codes and indexes only (`tests/evaluation/test_tool_evaluators.py::test_details_never_carry_tool_names_or_values`) |
 | Side effects on retries | A retried or redelivered case calls a tool with side effects again | Accepted risk: not deduplicated; use idempotent or read-only servers ([MCP tools](mcp.md#security)) |
 | Hostile tool calls | Tool names and arguments from the model are untrusted | Tool evaluators compare values only, never execute or interpolate them (`tests/security/test_evaluators.py`) |
