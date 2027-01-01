@@ -16,7 +16,7 @@ import logging
 import random
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -28,6 +28,19 @@ from components.core.database import SessionScope, rollback
 from components.core.exceptions import PricingConfigError
 from components.core.pricing import estimate_cost, find_rate, load_pricing
 from components.core.utils import RETRY_AFTER_CAP_SECONDS, backoff_delay
+from components.experiments.constants import (
+    DEADLINE_TOOL_OUTPUT,
+    FINISH_REASON_MAX,
+    HOOK_TIMEOUT_SECONDS,
+    IDENTIFIER_MAX,
+    JITTER_MAX_SECONDS,
+    KIND_CONFIGURATION,
+    KIND_INTERNAL,
+    KIND_INTERRUPTED,
+    KIND_TIMEOUT,
+    KIND_TOOL_ROUNDS,
+    TRUNCATION_MARKER,
+)
 from components.experiments.enums import ResultStatus
 from components.experiments.model_metrics import (
     record_cost,
@@ -43,16 +56,13 @@ from components.experiments.repository import (
     ExperimentToolCallRepository,
     finalize_experiment,
 )
-from components.experiments.schemas import ExperimentConfigSchema
-from components.experiments.tools import McpOpener, ToolBox, ToolSetupError
-from components.experiments.utils import (
-    MAX_STORED_TOOL_CALLS,
-    bound_text,
-    bound_tool_arguments,
-    bound_tool_name,
-    bound_tool_output,
-    sanitize_text,
+from components.experiments.schemas import (
+    ExperimentConfigSchema,
+    RunProgressSchema,
+    ToolTraceEntrySchema,
 )
+from components.experiments.tools import McpOpener, ToolBox, ToolSetupError
+from components.experiments.utils import bound_text, sanitize_text
 from components.third_party.llm.enums import (
     LLMErrorKind,
     LLMMessageRole,
@@ -68,7 +78,6 @@ from components.third_party.llm.limiter import ProviderLimiter
 from components.third_party.llm.schemas import (
     LLMMessageSchema,
     LLMResponseSchema,
-    LLMToolCallSchema,
     LLMUsageSchema,
     ModelTargetSchema,
 )
@@ -76,19 +85,6 @@ from components.third_party.llm.service import LLMService
 
 logger = logging.getLogger(__name__)
 
-KIND_CONFIGURATION = "configuration"
-KIND_INTERNAL = "internal"
-KIND_INTERRUPTED = "interrupted"
-KIND_TIMEOUT = "timeout"
-KIND_TOOL_ROUNDS = "tool_rounds_exceeded"
-DEADLINE_TOOL_OUTPUT = "Tool call cut by the run deadline"
-JITTER_MAX_SECONDS = 0.5
-HOOK_TIMEOUT_SECONDS = 10.0
-# Column sizes of experiment_results; provider values are untrusted.
-FINISH_REASON_MAX = 64
-IDENTIFIER_MAX = 255
-# Appended to a stored response that was cut at the size limit.
-TRUNCATION_MARKER = "\n[... response truncated ...]"
 _FINISHED = frozenset(
     {
         ResultStatus.SUCCEEDED.value,
@@ -155,70 +151,15 @@ class _Work:
 
 
 @dataclass(frozen=True)
-class _TraceEntry:
-    """One executed tool call, already sanitized and bounded for storage."""
-
-    round: int
-    position: int
-    tool: str
-    arguments: dict[str, Any]
-    arguments_truncated: bool
-    output: str
-    output_truncated: bool
-    is_error: bool
-    latency_ms: float
-
-
-@dataclass
-class _Progress:
-    """Cumulative requests stored for the claimed result and the tool calls
-    made so far, kept current so an interrupted run reports what it really
-    did."""
-
-    attempts: int
-    trace: list[_TraceEntry] = field(default_factory=list)
-    # Calls made beyond ``MAX_STORED_TOOL_CALLS``: executed, not stored.
-    dropped_calls: int = 0
-
-    def record(
-        self,
-        round_: int,
-        position: int,
-        call: LLMToolCallSchema,
-        output: str,
-        is_error: bool,
-        latency_ms: float,
-    ) -> None:
-        if len(self.trace) >= MAX_STORED_TOOL_CALLS:
-            self.dropped_calls += 1
-            return
-        arguments, arguments_cut = bound_tool_arguments(call.arguments)
-        text, output_cut = bound_tool_output(output)
-        self.trace.append(
-            _TraceEntry(
-                round=round_,
-                position=position,
-                tool=bound_tool_name(call.name),
-                arguments=arguments,
-                arguments_truncated=arguments_cut,
-                output=text,
-                output_truncated=output_cut,
-                is_error=is_error,
-                latency_ms=latency_ms,
-            )
-        )
-
-
-@dataclass(frozen=True)
 class _Outcome:
     status: ResultStatus
     fields: dict[str, Any]
     # Stored with the outcome; empty for the fallback write.
-    trace: tuple[_TraceEntry, ...] = ()
+    trace: tuple[ToolTraceEntrySchema, ...] = ()
     dropped_calls: int = 0
 
 
-def _with_trace(outcome: _Outcome, progress: _Progress) -> _Outcome:
+def _with_trace(outcome: _Outcome, progress: RunProgressSchema) -> _Outcome:
     return replace(
         outcome,
         trace=tuple(progress.trace),
@@ -299,13 +240,13 @@ class ExperimentRunner:
         if provider is None:
             return
         claim: _Claim | None = None
-        progress = _Progress(0)
+        progress = RunProgressSchema(attempts=0)
         try:
             async with self._limiter.slot(provider):
                 claim = await self._claim(result_id)
                 if claim is None:
                     return
-                progress = _Progress(claim.attempts)
+                progress = RunProgressSchema(attempts=claim.attempts)
                 outcome = _with_trace(
                     await self._generate(claim, progress), progress
                 )
@@ -372,7 +313,9 @@ class ExperimentRunner:
         logger.info("result %s claimed (attempt %d)", result_id, claim.attempts)
         return claim
 
-    async def _generate(self, claim: _Claim, progress: _Progress) -> _Outcome:
+    async def _generate(
+        self, claim: _Claim, progress: RunProgressSchema
+    ) -> _Outcome:
         try:
             work = _Work(
                 target=ModelTargetSchema(
@@ -391,7 +334,9 @@ class ExperimentRunner:
             )
         return await self._execute(work, progress)
 
-    async def _execute(self, work: _Work, progress: _Progress) -> _Outcome:
+    async def _execute(
+        self, work: _Work, progress: RunProgressSchema
+    ) -> _Outcome:
         config = work.config
         tools = ToolBox(
             config.mcp_snapshot, self._mcp_opener, self._mcp_limiter
@@ -409,7 +354,7 @@ class ExperimentRunner:
             await tools.aclose()
 
     async def _converse(
-        self, work: _Work, progress: _Progress, tools: ToolBox
+        self, work: _Work, progress: RunProgressSchema, tools: ToolBox
     ) -> _Outcome:
         """Generate, run the requested tools and generate again until the
         model answers without tool calls. No database session is open."""
@@ -699,7 +644,7 @@ class ExperimentRunner:
             await self._notify_succeeded(result_id)
 
     async def _persist_interrupted(
-        self, result_id: uuid.UUID, claim: _Claim, progress: _Progress
+        self, result_id: uuid.UUID, claim: _Claim, progress: RunProgressSchema
     ) -> None:
         """The worker was cancelled after the claim: fail the result so it
         is not left running until the lease expires. Shielded so the cancel

@@ -33,16 +33,13 @@ from components.experiments.models import (
     ExperimentResult,
     ExperimentToolCall,
 )
+from components.metrics.constants import EXPORT_BATCH_SIZE, TRACE_CHUNK_SIZE
 from components.metrics.schemas import ComparisonSchema
 from components.metrics.service import MetricsService
 from components.metrics.utils import neutralize
 
 logger = logging.getLogger(__name__)
 
-EXPORT_BATCH_SIZE = 500
-# Results whose full trace is held in memory at once (each trace is at most
-# ``MAX_STORED_TOOL_CALLS`` bounded entries).
-TRACE_CHUNK_SIZE = 20
 _R = ExperimentResult
 _T = ExperimentToolCall
 MetricsServiceFactory = Callable[[AsyncSession], MetricsService]

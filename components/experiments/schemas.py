@@ -14,8 +14,17 @@ from pydantic import (
 from components.core.utils import reject_nul
 from components.datasets.schemas import TEXT_MAX, NameStr
 from components.evaluation.schemas import EvaluatorConfigSchema
-from components.experiments.utils import INPUT_TOKEN
-from components.third_party.llm.schemas import ModelTargetSchema
+from components.experiments.constants import MAX_STORED_TOOL_CALLS
+from components.experiments.utils import (
+    INPUT_TOKEN,
+    bound_tool_arguments,
+    bound_tool_name,
+    bound_tool_output,
+)
+from components.third_party.llm.schemas import (
+    LLMToolCallSchema,
+    ModelTargetSchema,
+)
 
 MAX_TARGETS = 10
 MAX_ATTEMPTS = 5
@@ -231,3 +240,59 @@ class ExperimentEnqueueSchema(BaseModel):
 
     experiment: ExperimentSchema
     enqueued: int
+
+
+class ToolTraceEntrySchema(BaseModel):
+    """One executed tool call of a run, already sanitized and bounded for
+    storage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    round: int
+    position: int
+    tool: str
+    arguments: dict[str, Any]
+    arguments_truncated: bool
+    output: str
+    output_truncated: bool
+    is_error: bool
+    latency_ms: float
+
+
+class RunProgressSchema(BaseModel):
+    """Cumulative requests stored for the claimed result and the tool calls
+    made so far, kept current by the runner so an interrupted run reports
+    what it really did."""
+
+    attempts: int
+    trace: list[ToolTraceEntrySchema] = Field(default_factory=list)
+    # Calls made beyond ``MAX_STORED_TOOL_CALLS``: executed, not stored.
+    dropped_calls: int = 0
+
+    def record(
+        self,
+        round_: int,
+        position: int,
+        call: LLMToolCallSchema,
+        output: str,
+        is_error: bool,
+        latency_ms: float,
+    ) -> None:
+        if len(self.trace) >= MAX_STORED_TOOL_CALLS:
+            self.dropped_calls += 1
+            return
+        arguments, arguments_cut = bound_tool_arguments(call.arguments)
+        text, output_cut = bound_tool_output(output)
+        self.trace.append(
+            ToolTraceEntrySchema(
+                round=round_,
+                position=position,
+                tool=bound_tool_name(call.name),
+                arguments=arguments,
+                arguments_truncated=arguments_cut,
+                output=text,
+                output_truncated=output_cut,
+                is_error=is_error,
+                latency_ms=latency_ms,
+            )
+        )

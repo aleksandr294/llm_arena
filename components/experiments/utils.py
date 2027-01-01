@@ -9,6 +9,13 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from components.experiments.constants import (
+    ARGUMENTS_PREVIEW_KEY,
+    MAX_STORED_TOOL_ARGUMENTS_CHARS,
+    MAX_STORED_TOOL_OUTPUT_CHARS,
+    TOOL_NAME_MAX,
+    TOOL_OUTPUT_TRUNCATION_MARKER,
+)
 from components.experiments.enums import ExperimentStatus, ResultStatus
 
 INPUT_TOKEN = (
@@ -30,17 +37,6 @@ _TOKEN_PATTERN = re.compile(
 # PostgreSQL text and jsonb cannot hold NUL, and a lone surrogate cannot be
 # encoded as UTF-8, so either one would make a write fail.
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
-
-# Bounds of the stored tool-call trace. Tool output and arguments are
-# untrusted; the model itself received up to 20 000 characters of output
-# (see ``experiments/tools.py``), the trace keeps a prefix.
-MAX_STORED_TOOL_CALLS = 100
-MAX_STORED_TOOL_OUTPUT_CHARS = 4_000
-MAX_STORED_TOOL_ARGUMENTS_CHARS = 4_000
-TOOL_NAME_MAX = 255
-TOOL_OUTPUT_TRUNCATION_MARKER = "\n[... tool output truncated ...]"
-# Key of the stored arguments when they were cut.
-ARGUMENTS_PREVIEW_KEY = "truncated_preview"
 
 
 def sanitize_text(value: str) -> str:

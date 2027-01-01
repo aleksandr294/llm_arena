@@ -34,7 +34,6 @@ from components.experiments.schemas import ExperimentConfigSchema
 from components.metrics.repository import (
     MetricsRepository,
     TargetAggregate,
-    ToolAggregate,
 )
 from components.metrics.schemas import (
     CaseEvaluationSchema,
@@ -52,6 +51,7 @@ from components.metrics.schemas import (
     TargetCostSchema,
     TokenSumSchema,
     TokenUsageSchema,
+    ToolAggregateSchema,
     ToolLatencySchema,
     ToolUsageSchema,
 )
@@ -278,7 +278,7 @@ class MetricsService:
         )
 
     @staticmethod
-    def _tools(agg: ToolAggregate | None) -> ToolUsageSchema:
+    def _tools(agg: ToolAggregateSchema | None) -> ToolUsageSchema:
         if agg is None:
             return ToolUsageSchema()
         return ToolUsageSchema(

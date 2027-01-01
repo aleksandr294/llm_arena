@@ -8,7 +8,7 @@ carries response text, and only when the caller asked for it.
 import uuid
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ResultCountsSchema(BaseModel):
@@ -171,3 +171,20 @@ class CasePageSchema(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ToolAggregateSchema(BaseModel):
+    """Tool-call aggregate of one target, read by the metrics repository.
+    Over every stored tool call of the target, whatever the result status
+    (failed results called tools too)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    calls: int
+    errors: int
+    results_with_calls: int
+    latency_min: float | None
+    latency_mean: float | None
+    latency_median: float | None
+    latency_p95: float | None
+    latency_max: float | None

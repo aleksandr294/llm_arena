@@ -16,6 +16,7 @@ from sqlalchemy.sql.elements import FunctionFilter
 from components.evaluation.models import EvaluationResult
 from components.experiments.enums import ResultStatus
 from components.experiments.models import ExperimentResult, ExperimentToolCall
+from components.metrics.schemas import ToolAggregateSchema
 
 TargetKey = tuple[str, str]
 
@@ -49,21 +50,6 @@ class TargetAggregate:
     paired_count: int
     paired_input_sum: int | None
     paired_output_sum: int | None
-
-
-@dataclass(frozen=True)
-class ToolAggregate:
-    """Over every stored tool call of a target, whatever the result
-    status (failed results called tools too)."""
-
-    calls: int
-    errors: int
-    results_with_calls: int
-    latency_min: float | None
-    latency_mean: float | None
-    latency_median: float | None
-    latency_p95: float | None
-    latency_max: float | None
 
 
 @dataclass(frozen=True)
@@ -179,7 +165,7 @@ class MetricsRepository:
 
     async def tool_aggregates(
         self, experiment_id: uuid.UUID
-    ) -> dict[TargetKey, ToolAggregate]:
+    ) -> dict[TargetKey, ToolAggregateSchema]:
         """Tool-call counts, errors and latency per target. Targets without
         tool calls are absent."""
         stmt = (
@@ -201,7 +187,7 @@ class MetricsRepository:
         )
         rows = (await self.session.execute(stmt)).all()
         return {
-            (r[0], r[1]): ToolAggregate(
+            (r[0], r[1]): ToolAggregateSchema(
                 calls=r[2],
                 errors=r[3],
                 results_with_calls=r[4],

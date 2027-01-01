@@ -11,12 +11,13 @@ from typing import Any, cast
 
 import pytest
 
-from components.experiments.runner import ExperimentRunner, _Progress
-from components.experiments.utils import (
+from components.experiments.constants import (
     ARGUMENTS_PREVIEW_KEY,
     MAX_STORED_TOOL_ARGUMENTS_CHARS,
     MAX_STORED_TOOL_OUTPUT_CHARS,
 )
+from components.experiments.runner import ExperimentRunner
+from components.experiments.schemas import RunProgressSchema
 from components.metrics.export import ExportRow, _json_row
 from components.third_party.llm.schemas import LLMToolCallSchema
 from components.third_party.mcp.schemas import (
@@ -52,7 +53,7 @@ def _call(name: str, arguments: dict[str, Any]) -> LLMToolCallSchema:
 
 
 def _entry(name: str, arguments: dict[str, Any], output: str) -> Any:
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     progress.record(1, 0, _call(name, arguments), output, False, 1.0)
     (entry,) = progress.trace
     return entry

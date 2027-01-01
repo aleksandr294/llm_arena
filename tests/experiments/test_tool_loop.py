@@ -10,14 +10,19 @@ import pytest
 from components.core.database import SessionScope
 from components.core.utils import tool_hash
 from components.experiments import runner as runner_module
+from components.experiments import schemas as schemas_module
+from components.experiments.constants import (
+    DEADLINE_TOOL_OUTPUT,
+    MAX_STORED_TOOL_OUTPUT_CHARS,
+)
 from components.experiments.enums import ResultStatus
-from components.experiments.runner import ExperimentRunner, _Progress, _Work
+from components.experiments.runner import ExperimentRunner, _Work
 from components.experiments.schemas import (
     ExperimentConfigSchema,
     McpServerSnapshotSchema,
     McpToolSnapshotSchema,
+    RunProgressSchema,
 )
-from components.experiments.utils import MAX_STORED_TOOL_OUTPUT_CHARS
 from components.third_party.llm.enums import LLMErrorKind, ProviderName
 from components.third_party.llm.schemas import (
     LLMToolCallSchema,
@@ -163,7 +168,7 @@ def _work(**config: Any) -> _Work:
 
 
 async def _run(runner: ExperimentRunner, work: _Work, attempts: int = 1) -> Any:
-    return await runner._execute(work, _Progress(attempts))
+    return await runner._execute(work, RunProgressSchema(attempts=attempts))
 
 
 async def test_tool_round_trip_sums_usage_and_latency() -> None:
@@ -311,7 +316,7 @@ async def test_llm_retry_does_not_rerun_tools() -> None:
         ]
     )
     runner, _ = _runner(llm, {SERVER: mcp})
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     outcome = await runner._execute(_work(), progress)
     assert outcome.status == ResultStatus.SUCCEEDED
     assert len(mcp.calls) == 1
@@ -384,7 +389,7 @@ async def test_trace_records_each_call_in_order() -> None:
         ]
     )
     runner, _ = _runner(llm, {SERVER: mcp})
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     outcome = await runner._execute(_work(), progress)
     assert outcome.status == ResultStatus.SUCCEEDED
     trace = progress.trace
@@ -405,7 +410,7 @@ async def test_trace_records_each_call_in_order() -> None:
 async def test_trace_keeps_calls_of_a_failed_result() -> None:
     llm = FakeLLM([_asks(_call(1)), _asks(_call(2))])
     runner, _ = _runner(llm, {SERVER: FakeMcp()})
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     outcome = await runner._execute(_work(max_tool_rounds=1), progress)
     assert outcome.fields["error_kind"] == "tool_rounds_exceeded"
     assert [e.round for e in progress.trace] == [1]
@@ -414,25 +419,25 @@ async def test_trace_keeps_calls_of_a_failed_result() -> None:
 async def test_trace_records_the_call_cut_by_the_deadline() -> None:
     llm = FakeLLM([_asks(_call())])
     runner, _ = _runner(llm, {SERVER: FakeMcp(delay=5)})
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     work = _work(timeout_seconds=0.05, max_tool_rounds=1)
     outcome = await runner._execute(work, progress)
     assert outcome.fields["error_kind"] == "timeout"
     (entry,) = progress.trace
     assert entry.is_error
-    assert entry.output == runner_module.DEADLINE_TOOL_OUTPUT
+    assert entry.output == DEADLINE_TOOL_OUTPUT
     assert entry.latency_ms > 0
 
 
 async def test_trace_bounds_output_and_counts_dropped_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(runner_module, "MAX_STORED_TOOL_CALLS", 2)
+    monkeypatch.setattr(schemas_module, "MAX_STORED_TOOL_CALLS", 2)
     big = "x" * (MAX_STORED_TOOL_OUTPUT_CHARS + 100)
     mcp = FakeMcp(results=[McpToolResultSchema(tool_name="read", text=big)])
     llm = FakeLLM([_asks(_call(1), _call(2), _call(3)), response("ok")])
     runner, _ = _runner(llm, {SERVER: mcp})
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     await runner._execute(_work(), progress)
     assert len(mcp.calls) == 3  # every call still runs
     assert len(progress.trace) == 2
@@ -443,7 +448,7 @@ async def test_trace_bounds_output_and_counts_dropped_calls(
 
 
 def test_with_trace_attaches_progress_to_outcome() -> None:
-    progress = _Progress(1)
+    progress = RunProgressSchema(attempts=1)
     call = _call()
     progress.record(1, 0, call, "out", False, 1.0)
     outcome = runner_module._with_trace(
