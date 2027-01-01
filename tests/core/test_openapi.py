@@ -68,6 +68,7 @@ def test_metadata_and_tag_descriptions(app: FastAPI) -> None:
         "experiments",
         "evaluations",
         "mcp-servers",
+        "compressors",
         "metrics",
         "health",
     }

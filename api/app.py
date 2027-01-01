@@ -9,6 +9,9 @@ from fastapi.responses import JSONResponse, Response
 from admin import mount_admin
 from api.metrics import MetricsMiddleware, metrics_endpoint
 from api.middleware import SecurityMiddleware
+from api.v1.endpoints.compressors import (
+    REDACTED_PREFIX as COMPRESSORS_REDACTED_PREFIX,
+)
 from api.v1.endpoints.mcp_servers import REDACTED_PREFIX
 from api.v1.router import api_v1_router
 from components.core.config import SettingsSchema, get_settings
@@ -87,6 +90,11 @@ OPENAPI_TAGS = [
         "connection test.",
     },
     {
+        "name": "compressors",
+        "description": "Context compressor definitions (builtin library or "
+        "remote service, write-only secrets) and a test call.",
+    },
+    {
         "name": "metrics",
         "description": "Quality, latency, token and cost comparison of an "
         "experiment's models, and JSON or CSV export.",
@@ -104,7 +112,9 @@ async def _validation_handler(
     """FastAPI echoes the offending input in 422 answers. Bodies of the MCP
     server routes carry secrets, so those answers keep only type, location
     and message."""
-    if not request.url.path.startswith(REDACTED_PREFIX):
+    if not request.url.path.startswith(
+        (REDACTED_PREFIX, COMPRESSORS_REDACTED_PREFIX)
+    ):
         return await request_validation_exception_handler(request, exc)
     detail = [
         {"type": e["type"], "loc": e["loc"], "msg": e["msg"]}

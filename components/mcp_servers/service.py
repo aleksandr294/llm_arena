@@ -9,7 +9,6 @@ encrypted on the row and are never logged.
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Secret, SecretStr
 from sqlalchemy.exc import IntegrityError
@@ -46,7 +45,11 @@ from components.mcp_servers.schemas import (
     auth_params,
     auth_secret,
 )
-from components.mcp_servers.utils import name_key, validate_server_args
+from components.mcp_servers.utils import (
+    name_key,
+    validate_server_args,
+    with_query,
+)
 from components.third_party.mcp.auth import build_headers
 from components.third_party.mcp.enums import McpTransport as ClientTransport
 from components.third_party.mcp.exceptions import McpError, McpUrlRejectedError
@@ -87,16 +90,6 @@ def _can_manage(principal: Principal, server: McpServer) -> bool:
         server.organization_id is not None
         and server.organization_id == principal.organization_id
     )
-
-
-def _with_query(url: str, params: dict[str, str]) -> str:
-    if not params:
-        return url
-    parts = urlsplit(url)
-    query = parse_qsl(parts.query, keep_blank_values=True) + list(
-        params.items()
-    )
-    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 class McpServerService:
@@ -244,7 +237,7 @@ class McpServerService:
         if self._connection_factory is None:
             raise McpError("no client configured")
         return self._connection_factory(
-            _with_query(validated.url, query), transport, headers, timeout
+            with_query(validated.url, query), transport, headers, timeout
         )
 
     async def _get_managed(

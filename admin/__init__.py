@@ -31,6 +31,7 @@ ADMIN_MODULES: list[str] = [
     "admin.experiments.admin",
     "admin.evaluation.admin",
     "admin.mcp_servers.admin",
+    "admin.compressors.admin",
 ]
 
 

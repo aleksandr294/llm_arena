@@ -56,7 +56,9 @@ def test_unreadable_rows_fail_and_are_listed(
     # Exit 1 tells the operator the old key must not be removed yet.
     assert result.exit_code == 1
     assert "rotated: 1" in result.stdout
-    assert "2 MCP server(s) cannot be decrypted" in result.stderr
+    assert (
+        "2 MCP server(s) or compressor(s) cannot be decrypted" in result.stderr
+    )
     assert all(str(server_id) in result.stderr for server_id in lost)
 
 

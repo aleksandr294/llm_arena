@@ -161,6 +161,7 @@ async def engine() -> AsyncIterator[AsyncEngine]:
     ``tests.helpers``), so a developer database is never dropped.
     """
     import components.auth.models
+    import components.compressors.models
     import components.datasets.models
     import components.evaluation.models
     import components.experiments.models

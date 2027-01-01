@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from components.auth.dependencies import build_auth_service
 from components.auth.exceptions import PasswordPolicyError
+from components.compressors.dependencies import build_compressor_service
 from components.core.config import get_settings
 from components.core.database import dispose_engine, session_scope
 from components.mcp_servers.dependencies import build_mcp_server_service
@@ -77,8 +78,18 @@ def create_superadmin(
 async def _rotate_credentials() -> CredentialRotationSchema:
     try:
         async with session_scope() as session:
-            service = build_mcp_server_service(session, get_settings())
-            return await service.rotate_credentials()
+            settings = get_settings()
+            servers = await build_mcp_server_service(
+                session, settings
+            ).rotate_credentials()
+            compressors = await build_compressor_service(
+                session, settings
+            ).rotate_credentials()
+            return CredentialRotationSchema(
+                rotated=servers.rotated + compressors.rotated,
+                skipped=servers.skipped + compressors.skipped,
+                unreadable=[*servers.unreadable, *compressors.unreadable],
+            )
     finally:
         await dispose_engine()
 
@@ -104,8 +115,9 @@ def rotate_credentials() -> None:
     typer.echo(f"rotated: {result.rotated}, skipped: {result.skipped}")
     if result.unreadable:
         typer.echo(
-            f"Error: {len(result.unreadable)} MCP server(s) cannot be "
-            "decrypted with the configured keys; supply their secrets "
+            f"Error: {len(result.unreadable)} MCP server(s) or compressor(s) "
+            "cannot be decrypted with the configured keys; supply their "
+            "secrets "
             'again (docs/mcp-servers.md, "Lost keys"):',
             err=True,
         )
