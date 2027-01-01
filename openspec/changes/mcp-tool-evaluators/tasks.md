@@ -1,4 +1,4 @@
-- [x] Add `expected_tool_calls` to the test case model, schemas, service and migration 0012
+- [x] Add `expected_tool_calls` to the test case model, schemas, service and migration 0013
 - [x] Add tool evaluator params, entries and evaluators
 - [x] Pass tool calls through the evaluation service and repository
 - [x] Evaluator, schema and hostile-input tests

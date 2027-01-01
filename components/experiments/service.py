@@ -18,11 +18,17 @@ from components.experiments.exceptions import (
     ExperimentNotFoundError,
     ExperimentValidationError,
     InvalidTransitionError,
+    ResultNotFoundError,
 )
-from components.experiments.models import Experiment, ExperimentResult
+from components.experiments.models import (
+    Experiment,
+    ExperimentResult,
+    ExperimentToolCall,
+)
 from components.experiments.repository import (
     ExperimentRepository,
     ExperimentResultRepository,
+    ExperimentToolCallRepository,
     finalize_experiment,
 )
 from components.experiments.schemas import (
@@ -95,6 +101,7 @@ class ExperimentService:
         self.cases = TestCaseRepository(session)
         self.experiments = ExperimentRepository(session)
         self.results = ExperimentResultRepository(session)
+        self.tool_calls = ExperimentToolCallRepository(session)
 
     def _check_providers(self, data: ExperimentCreateSchema) -> None:
         for target in data.config.targets:
@@ -408,3 +415,22 @@ class ExperimentService:
         return await self.results.list_page(
             experiment_id, limit, offset, status
         )
+
+    async def list_tool_calls(
+        self,
+        principal: Principal,
+        experiment_id: uuid.UUID,
+        result_id: uuid.UUID,
+        limit: int,
+        offset: int,
+    ) -> tuple[Sequence[ExperimentToolCall], int]:
+        """The tool-call trace of one result, in call order. The result
+        inherits the access of its experiment."""
+        if await self.experiments.get_scoped(experiment_id, principal) is None:
+            raise ExperimentNotFoundError(experiment_id)
+        if (
+            await self.results.get_in_experiment(experiment_id, result_id)
+            is None
+        ):
+            raise ResultNotFoundError(result_id)
+        return await self.tool_calls.list_page(result_id, limit, offset)

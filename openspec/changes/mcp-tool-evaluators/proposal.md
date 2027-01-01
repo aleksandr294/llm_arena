@@ -9,7 +9,7 @@ needs its documentation and security register.
 ## What Changes
 
 - Test cases gain an optional `expected_tool_calls` list (tool `name`,
-  optional `arguments`); new nullable JSONB column, migration `0012`.
+  optional `arguments`); new nullable JSONB column, migration `0013`.
 - Three deterministic evaluators: `tool_called`, `tool_args_match`,
   `max_tool_calls`. They judge the calls the model made, passed to the
   evaluator separately from the response text.

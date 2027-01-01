@@ -9,7 +9,11 @@ from components.core.access import scope_clause
 from components.core.repository import BaseRepository
 from components.core.schemas import Principal
 from components.experiments.enums import ResultStatus
-from components.experiments.models import Experiment, ExperimentResult
+from components.experiments.models import (
+    Experiment,
+    ExperimentResult,
+    ExperimentToolCall,
+)
 from components.experiments.utils import derive_final_status
 
 # A result "running" for longer than this is assumed to belong to a crashed
@@ -272,7 +276,21 @@ class ExperimentResultRepository(BaseRepository[ExperimentResult]):
             )
             .returning(ExperimentResult.id)
         )
-        return list(rows.all())
+        ids = list(rows.all())
+        # The trace describes the reset run, so it goes with it.
+        await ExperimentToolCallRepository(self.session).delete_for_results(ids)
+        return ids
+
+    async def get_in_experiment(
+        self, experiment_id: uuid.UUID, result_id: uuid.UUID
+    ) -> ExperimentResult | None:
+        """A result only if it belongs to the experiment."""
+        return await self.session.scalar(
+            select(ExperimentResult).where(
+                ExperimentResult.id == result_id,
+                ExperimentResult.experiment_id == experiment_id,
+            )
+        )
 
     async def count_non_terminal(self, experiment_id: uuid.UUID) -> int:
         """Count pending and running results."""
@@ -346,6 +364,52 @@ class ExperimentResultRepository(BaseRepository[ExperimentResult]):
             .returning(ExperimentResult.id)
         )
         return await self.session.scalar(stmt) is not None
+
+
+class ExperimentToolCallRepository(BaseRepository[ExperimentToolCall]):
+    """The tool-call trace of results. Callers pass sanitized, bounded
+    rows (see ``experiments/utils.py``)."""
+
+    model = ExperimentToolCall
+
+    async def delete_for_results(self, result_ids: Sequence[uuid.UUID]) -> None:
+        for start in range(0, len(result_ids), INSERT_BATCH_SIZE):
+            await self.session.execute(
+                delete(ExperimentToolCall).where(
+                    ExperimentToolCall.result_id.in_(
+                        result_ids[start : start + INSERT_BATCH_SIZE]
+                    )
+                )
+            )
+
+    async def replace_for_result(
+        self, result_id: uuid.UUID, calls: Sequence[ExperimentToolCall]
+    ) -> None:
+        """Store ``calls`` as the whole trace of the result, dropping the
+        trace of any earlier run."""
+        await self.delete_for_results([result_id])
+        if calls:
+            self.session.add_all(calls)
+            await self.session.flush()
+
+    async def list_page(
+        self, result_id: uuid.UUID, limit: int, offset: int
+    ) -> tuple[Sequence[ExperimentToolCall], int]:
+        """One page of a result's trace in call order, and the total."""
+        condition = ExperimentToolCall.result_id == result_id
+        total = await self.session.scalar(
+            select(func.count())
+            .select_from(ExperimentToolCall)
+            .where(condition)
+        )
+        rows = await self.session.scalars(
+            select(ExperimentToolCall)
+            .where(condition)
+            .order_by(ExperimentToolCall.round, ExperimentToolCall.position)
+            .limit(limit)
+            .offset(offset)
+        )
+        return rows.all(), total or 0
 
 
 async def finalize_experiment(

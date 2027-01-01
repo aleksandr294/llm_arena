@@ -8,7 +8,7 @@ carries response text, and only when the caller asked for it.
 import uuid
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ResultCountsSchema(BaseModel):
@@ -90,6 +90,28 @@ class TargetCostSchema(BaseModel):
     results_excluded: int = 0
 
 
+class ToolLatencySchema(BaseModel):
+    """Milliseconds over the stored tool calls (all are measured)."""
+
+    min_ms: float | None = None
+    mean_ms: float | None = None
+    median_ms: float | None = None
+    p95_ms: float | None = None
+    max_ms: float | None = None
+
+
+class ToolUsageSchema(BaseModel):
+    """MCP tool calls of a target, over every stored call whatever the
+    result status."""
+
+    calls: int = 0
+    errors: int = 0
+    # errors / calls; None without calls.
+    error_rate: float | None = None
+    results_with_calls: int = 0
+    latency: ToolLatencySchema = Field(default_factory=ToolLatencySchema)
+
+
 class TargetComparisonSchema(BaseModel):
     provider: str
     model: str
@@ -101,6 +123,7 @@ class TargetComparisonSchema(BaseModel):
     tokens: TokenUsageSchema
     evaluators: list[EvaluatorMetricsSchema]
     cost: TargetCostSchema
+    tools: ToolUsageSchema = Field(default_factory=ToolUsageSchema)
 
 
 class ComparisonSchema(BaseModel):
@@ -148,3 +171,20 @@ class CasePageSchema(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ToolAggregateSchema(BaseModel):
+    """Tool-call aggregate of one target, read by the metrics repository.
+    Over every stored tool call of the target, whatever the result status
+    (failed results called tools too)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    calls: int
+    errors: int
+    results_with_calls: int
+    latency_min: float | None
+    latency_mean: float | None
+    latency_median: float | None
+    latency_p95: float | None
+    latency_max: float | None

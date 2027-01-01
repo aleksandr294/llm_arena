@@ -24,3 +24,11 @@ class ExperimentValidationError(Exception):
         super().__init__(message)
         self.field = field
         self.message = message
+
+
+class ResultNotFoundError(Exception):
+    """The result does not exist or belongs to another experiment."""
+
+    def __init__(self, result_id: uuid.UUID) -> None:
+        super().__init__(f"Result {result_id} not found")
+        self.result_id = result_id

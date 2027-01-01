@@ -1,8 +1,8 @@
 """add test_cases.expected_tool_calls
 
-Revision ID: 0012
-Revises: 0011
-Create Date: 2026-12-26 12:00:00.000000
+Revision ID: 0013
+Revises: 0012
+Create Date: 2026-12-28 12:00:00.000000
 
 Tool calls a model is expected to make for a case (MCP evaluators). Nullable
 column: existing rows keep NULL (no expectation); downgrade drops it.
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0012"
-down_revision: str | None = "0011"
+revision: str = "0013"
+down_revision: str | None = "0012"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

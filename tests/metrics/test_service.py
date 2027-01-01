@@ -12,7 +12,7 @@ from components.experiments.exceptions import ExperimentNotFoundError
 from components.metrics.dependencies import build_metrics_service
 from components.metrics.schemas import ComparisonSchema
 from tests.access import ROOT
-from tests.metrics.helpers import Row, seed
+from tests.metrics.helpers import Call, Row, seed
 
 Factory = async_sessionmaker[AsyncSession]
 
@@ -301,3 +301,57 @@ async def test_unknown_experiment(session_factory: Factory) -> None:
             await service.comparison(ROOT, missing)
         with pytest.raises(ExperimentNotFoundError):
             await service.cases(ROOT, missing, 10, 0)
+
+
+async def test_tool_metrics_per_target(session_factory: Factory) -> None:
+    rows = [
+        Row(1, calls=[Call(latency=10), Call(is_error=True, latency=30)]),
+        Row(2, status="failed", calls=[Call(latency=20), Call(latency=40)]),
+        Row(3),
+        Row(1, model="m2"),
+    ]
+    experiment_id = await seed(session_factory, rows, models=("m1", "m2"))
+    comparison = await _comparison(session_factory, experiment_id)
+    m1, m2 = comparison.targets
+    # Failed results called tools too, so they count.
+    assert m1.tools.calls == 4
+    assert m1.tools.errors == 1
+    assert m1.tools.error_rate == 0.25
+    assert m1.tools.results_with_calls == 2
+    assert m1.tools.latency.min_ms == 10
+    assert m1.tools.latency.mean_ms == 25
+    assert m1.tools.latency.median_ms == 25
+    assert m1.tools.latency.max_ms == 40
+    assert m2.tools.calls == 0
+    assert m2.tools.error_rate is None
+    assert m2.tools.latency.mean_ms is None
+
+
+async def test_tool_metrics_match_stored_rows(session_factory: Factory) -> None:
+    from sqlalchemy import func, select
+
+    from components.experiments.models import (
+        ExperimentResult,
+        ExperimentToolCall,
+    )
+
+    rows = [Row(p, calls=[Call(is_error=p % 2 == 0)] * p) for p in range(1, 5)]
+    experiment_id = await seed(session_factory, rows)
+    comparison = await _comparison(session_factory, experiment_id)
+    async with session_factory() as session:
+        stored, errors = (
+            await session.execute(
+                select(
+                    func.count(),
+                    func.count().filter(ExperimentToolCall.is_error),
+                )
+                .select_from(ExperimentToolCall)
+                .join(
+                    ExperimentResult,
+                    ExperimentResult.id == ExperimentToolCall.result_id,
+                )
+                .where(ExperimentResult.experiment_id == experiment_id)
+            )
+        ).one()
+    assert comparison.targets[0].tools.calls == stored == 10
+    assert comparison.targets[0].tools.errors == errors == 6
