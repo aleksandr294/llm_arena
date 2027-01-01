@@ -2,11 +2,8 @@
 
 import pytest
 
-from components.experiments.runner import (
-    TRUNCATION_MARKER,
-    ExperimentRunner,
-    _bound_response,
-)
+from components.experiments.constants import TRUNCATION_MARKER
+from components.experiments.runner import ExperimentRunner, _bound_response
 
 
 def test_short_and_exact_limit_text_is_untouched() -> None:

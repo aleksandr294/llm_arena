@@ -147,3 +147,45 @@ class ExperimentResult(Base):
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
+
+
+class ExperimentToolCall(Base):
+    """One MCP tool call executed while generating a result.
+
+    Holds the trace of the run that produced the stored outcome only.
+    ``tool``, ``arguments`` and ``output`` are untrusted (model and tool
+    server text), sanitized and bounded before storage."""
+
+    __tablename__ = "experiment_tool_calls"
+    __table_args__ = (
+        # Serves reads by result (API, export) and the metrics join.
+        UniqueConstraint(
+            "result_id",
+            "round",
+            "position",
+            name="uq_experiment_tool_calls_result_round_position",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    result_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_results.id", ondelete="CASCADE")
+    )
+    # 1-based tool round, 0-based order of the call within its round.
+    round: Mapped[int]
+    position: Mapped[int]
+    tool: Mapped[str] = mapped_column(String(255))
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    arguments_truncated: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    output: Mapped[str] = mapped_column(Text)
+    output_truncated: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    is_error: Mapped[bool] = mapped_column(Boolean)
+    # Measured wall-clock duration of the call.
+    latency_ms: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

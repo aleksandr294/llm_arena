@@ -56,6 +56,11 @@ without results still appears with zeros and `null`s:
   target; `skipped` and `error` are counted separately and excluded from the
   rate. There is no weighting and no overall score.
 - Cost: an estimate, see below.
+- Tools (`tools`): over every stored MCP tool call of the target, whatever
+  the result status (failed results called tools too). `calls`, `errors`,
+  `error_rate = errors / calls` (`null` without calls), `results_with_calls`
+  and `latency` (`min_ms`, `mean_ms`, `median_ms`, `p95_ms`, `max_ms` of the
+  measured call durations). Only the latest run of each result is counted.
 
 ### Per-case results
 
@@ -100,13 +105,16 @@ any cost.
   template, generation and retry settings, targets, evaluator configuration),
   `status`, `finished`, `comparison` (including the pricing used) and a
   `results` array with one entry per result (case position, target, status,
-  attempts, latency, tokens, error kind, `response_truncated`, evaluator
+  attempts, latency, tokens, error kind, `response_truncated`, `tool_calls`,
+  `tool_errors`, `tool_latency_ms` (summed, `null` without calls), evaluator
   outcomes and, with
-  `include_responses`, `rendered_prompt` and `response_text`). Text is
+  `include_responses`, `rendered_prompt`, `response_text` and `tool_trace`:
+  the stored tool calls in call order, read 20 results at a time). Text is
   preserved exactly.
 - CSV has a header and one row per result: `case_position, provider, model,
   status, attempts, latency_ms, input_tokens, output_tokens, total_tokens,
-  error_kind, response_truncated` (`true` or `false`), one `eval:<evaluator id>` column per configured evaluator, and
+  error_kind, response_truncated` (`true` or `false`), `tool_calls,
+  tool_errors, tool_latency_ms`, one `eval:<evaluator id>` column per configured evaluator, and
   `response_text` when requested. Unknown values are empty cells.
 - CSV formula protection: a text cell (provider, model, status, error kind,
   evaluator outcome, response text) starting with `=`, `+`, `-`, `@`, `|`, a tab or

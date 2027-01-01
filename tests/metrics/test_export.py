@@ -22,7 +22,7 @@ from components.metrics.export import csv_stream, json_stream, prepare_export
 from components.metrics.service import MetricsService
 from components.metrics.utils import neutralize
 from tests.access import ROOT, seed_principal
-from tests.metrics.helpers import Row, seed
+from tests.metrics.helpers import Call, Row, seed
 from tests.security.helpers import MARK, SAMPLE_IDS, SAMPLES
 
 Factory = async_sessionmaker[AsyncSession]
@@ -201,6 +201,9 @@ async def test_csv_export_parses_back(
         "total_tokens",
         "error_kind",
         "response_truncated",
+        "tool_calls",
+        "tool_errors",
+        "tool_latency_ms",
         "eval:ex",
         "eval:has",
         "response_text",
@@ -211,9 +214,10 @@ async def test_csv_export_parses_back(
     assert first[5:9] == ["1.5", "1", "2", "3"]
     assert first[9] == ""
     assert first[10] == "false"
-    assert first[11:13] == ["passed", "failed"]
-    assert first[13] == TRICKY
-    assert all(len(r) == 14 for r in table)
+    assert first[11:14] == ["0", "0", ""]
+    assert first[14:16] == ["passed", "failed"]
+    assert first[16] == TRICKY
+    assert all(len(r) == 17 for r in table)
 
 
 async def test_csv_unknowns_are_empty_and_responses_optional(
@@ -238,6 +242,9 @@ async def test_csv_unknowns_are_empty_and_responses_optional(
         "",
         "timeout",
         "false",
+        "0",
+        "0",
+        "",
         "",
     ]
 
@@ -456,3 +463,59 @@ async def test_truncation_flag_in_json_and_csv_with_and_without_text(
         table = await _csv(session_factory, experiment_id, include)
         column = table[0].index("response_truncated")
         assert [r[column] for r in table[1:]] == ["true", "false"]
+
+
+async def test_rows_carry_tool_counts_and_json_carries_the_trace(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export, "EXPORT_BATCH_SIZE", 3)
+    monkeypatch.setattr(export, "TRACE_CHUNK_SIZE", 2)
+    rows = [
+        Row(
+            p,
+            calls=[
+                Call(output=f"o{p}-{i}", is_error=i == 1, latency=1.5)
+                for i in range(p % 3)
+            ],
+        )
+        for p in range(1, 8)
+    ]
+    experiment_id = await seed(session_factory, rows)
+
+    doc, _ = await _json(session_factory, experiment_id)
+    by_pos = {r["case_position"]: r for r in doc["results"]}
+    assert len(by_pos) == 7
+    assert by_pos[3]["tool_calls"] == 0
+    assert by_pos[3]["tool_latency_ms"] is None
+    assert by_pos[3]["tool_trace"] == []
+    two = by_pos[5]
+    assert (two["tool_calls"], two["tool_errors"]) == (2, 1)
+    assert two["tool_latency_ms"] == 3.0
+    assert [e["output"] for e in two["tool_trace"]] == ["o5-0", "o5-1"]
+    assert [e["position"] for e in two["tool_trace"]] == [0, 1]
+    assert two["tool_trace"][1]["is_error"] is True
+    assert set(two["tool_trace"][0]) == {
+        "round",
+        "position",
+        "tool",
+        "arguments",
+        "arguments_truncated",
+        "output",
+        "output_truncated",
+        "is_error",
+        "latency_ms",
+    }
+    # Comparison in the header carries the tool metrics.
+    assert doc["comparison"]["targets"][0]["tools"]["calls"] == 7
+
+    plain, _ = await _json(session_factory, experiment_id, include=False)
+    assert all("tool_trace" not in r for r in plain["results"])
+    assert sum(r["tool_calls"] for r in plain["results"]) == 7
+
+    table = await _csv(session_factory, experiment_id)
+    header = table[0]
+    column = {name: header.index(name) for name in header}
+    row5 = next(r for r in table[1:] if r[0] == "5")
+    assert row5[column["tool_calls"]] == "2"
+    assert row5[column["tool_errors"]] == "1"
+    assert row5[column["tool_latency_ms"]] == "3.0"

@@ -14,10 +14,9 @@ provider messages.
 import asyncio
 import logging
 import random
-import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -29,6 +28,19 @@ from components.core.database import SessionScope, rollback
 from components.core.exceptions import PricingConfigError
 from components.core.pricing import estimate_cost, find_rate, load_pricing
 from components.core.utils import RETRY_AFTER_CAP_SECONDS, backoff_delay
+from components.experiments.constants import (
+    DEADLINE_TOOL_OUTPUT,
+    FINISH_REASON_MAX,
+    HOOK_TIMEOUT_SECONDS,
+    IDENTIFIER_MAX,
+    JITTER_MAX_SECONDS,
+    KIND_CONFIGURATION,
+    KIND_INTERNAL,
+    KIND_INTERRUPTED,
+    KIND_TIMEOUT,
+    KIND_TOOL_ROUNDS,
+    TRUNCATION_MARKER,
+)
 from components.experiments.enums import ResultStatus
 from components.experiments.model_metrics import (
     record_cost,
@@ -36,15 +48,21 @@ from components.experiments.model_metrics import (
     record_latency,
     record_ttft,
 )
-from components.experiments.models import Experiment
+from components.experiments.models import Experiment, ExperimentToolCall
 from components.experiments.repository import (
     LEASE_SECONDS,
     ExperimentRepository,
     ExperimentResultRepository,
+    ExperimentToolCallRepository,
     finalize_experiment,
 )
-from components.experiments.schemas import ExperimentConfigSchema
+from components.experiments.schemas import (
+    ExperimentConfigSchema,
+    RunProgressSchema,
+    ToolTraceEntrySchema,
+)
 from components.experiments.tools import McpOpener, ToolBox, ToolSetupError
+from components.experiments.utils import bound_text, sanitize_text
 from components.third_party.llm.enums import (
     LLMErrorKind,
     LLMMessageRole,
@@ -67,21 +85,6 @@ from components.third_party.llm.service import LLMService
 
 logger = logging.getLogger(__name__)
 
-KIND_CONFIGURATION = "configuration"
-KIND_INTERNAL = "internal"
-KIND_INTERRUPTED = "interrupted"
-KIND_TIMEOUT = "timeout"
-KIND_TOOL_ROUNDS = "tool_rounds_exceeded"
-JITTER_MAX_SECONDS = 0.5
-HOOK_TIMEOUT_SECONDS = 10.0
-# Column sizes of experiment_results; provider values are untrusted.
-FINISH_REASON_MAX = 64
-IDENTIFIER_MAX = 255
-# Appended to a stored response that was cut at the size limit.
-TRUNCATION_MARKER = "\n[... response truncated ...]"
-# PostgreSQL text cannot hold NUL, and a lone surrogate cannot be encoded
-# as UTF-8, so either one would make the outcome write fail.
-_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 _FINISHED = frozenset(
     {
         ResultStatus.SUCCEEDED.value,
@@ -147,30 +150,28 @@ class _Work:
     config: ExperimentConfigSchema
 
 
-@dataclass
-class _Progress:
-    """Cumulative requests stored for the claimed result, kept current so an
-    interrupted run reports the attempts it really made."""
-
-    attempts: int
-
-
 @dataclass(frozen=True)
 class _Outcome:
     status: ResultStatus
     fields: dict[str, Any]
+    # Stored with the outcome; empty for the fallback write.
+    trace: tuple[ToolTraceEntrySchema, ...] = ()
+    dropped_calls: int = 0
 
 
-def _sanitize(value: str) -> str:
-    """Drop NUL bytes and replace lone surrogates with U+FFFD."""
-    return _LONE_SURROGATE.sub("\ufffd", value.replace("\x00", ""))
+def _with_trace(outcome: _Outcome, progress: RunProgressSchema) -> _Outcome:
+    return replace(
+        outcome,
+        trace=tuple(progress.trace),
+        dropped_calls=progress.dropped_calls,
+    )
 
 
 def _clean(value: str | None, max_length: int) -> str | None:
     """Make untrusted text storable and fit the column."""
     if value is None:
         return None
-    return _sanitize(value)[:max_length]
+    return sanitize_text(value)[:max_length]
 
 
 def _default_jitter() -> float:
@@ -183,11 +184,7 @@ def _bound_response(text: str, limit: int) -> tuple[str, bool]:
     """Make the text storable and fit ``limit`` characters, marker
     included. Returns the text and whether it was cut; storable text within
     the limit is returned unchanged."""
-    text = _sanitize(text)
-    if len(text) <= limit:
-        return text, False
-    keep = max(limit - len(TRUNCATION_MARKER), 0)
-    return (text[:keep] + TRUNCATION_MARKER)[:limit], True
+    return bound_text(text, limit, TRUNCATION_MARKER)
 
 
 class ExperimentRunner:
@@ -243,14 +240,16 @@ class ExperimentRunner:
         if provider is None:
             return
         claim: _Claim | None = None
-        progress = _Progress(0)
+        progress = RunProgressSchema(attempts=0)
         try:
             async with self._limiter.slot(provider):
                 claim = await self._claim(result_id)
                 if claim is None:
                     return
-                progress = _Progress(claim.attempts)
-                outcome = await self._generate(claim, progress)
+                progress = RunProgressSchema(attempts=claim.attempts)
+                outcome = _with_trace(
+                    await self._generate(claim, progress), progress
+                )
             await self._persist_safely(result_id, claim, outcome)
         except asyncio.CancelledError:
             if claim is not None:
@@ -314,7 +313,9 @@ class ExperimentRunner:
         logger.info("result %s claimed (attempt %d)", result_id, claim.attempts)
         return claim
 
-    async def _generate(self, claim: _Claim, progress: _Progress) -> _Outcome:
+    async def _generate(
+        self, claim: _Claim, progress: RunProgressSchema
+    ) -> _Outcome:
         try:
             work = _Work(
                 target=ModelTargetSchema(
@@ -333,7 +334,9 @@ class ExperimentRunner:
             )
         return await self._execute(work, progress)
 
-    async def _execute(self, work: _Work, progress: _Progress) -> _Outcome:
+    async def _execute(
+        self, work: _Work, progress: RunProgressSchema
+    ) -> _Outcome:
         config = work.config
         tools = ToolBox(
             config.mcp_snapshot, self._mcp_opener, self._mcp_limiter
@@ -351,7 +354,7 @@ class ExperimentRunner:
             await tools.aclose()
 
     async def _converse(
-        self, work: _Work, progress: _Progress, tools: ToolBox
+        self, work: _Work, progress: RunProgressSchema, tools: ToolBox
     ) -> _Outcome:
         """Generate, run the requested tools and generate again until the
         model answers without tool calls. No database session is open."""
@@ -411,14 +414,31 @@ class ExperimentRunner:
                         tool_calls=response.tool_calls,
                     )
                 )
-                for call in response.tool_calls:
+                for position, call in enumerate(response.tool_calls):
+                    started = loop.time()
                     try:
                         async with asyncio.timeout(deadline - loop.time()):
                             text, is_error = await tools.call(
                                 call.name, call.arguments
                             )
                     except TimeoutError:
+                        progress.record(
+                            rounds,
+                            position,
+                            call,
+                            DEADLINE_TOOL_OUTPUT,
+                            True,
+                            (loop.time() - started) * 1000,
+                        )
                         raise _DeadlineExceeded from None
+                    progress.record(
+                        rounds,
+                        position,
+                        call,
+                        text,
+                        is_error,
+                        (loop.time() - started) * 1000,
+                    )
                     messages.append(
                         LLMMessageSchema(
                             role=LLMMessageRole.TOOL,
@@ -531,7 +551,7 @@ class ExperimentRunner:
 
     def _success(self, response: LLMResponseSchema, attempts: int) -> _Outcome:
         usage = response.usage
-        cleaned = _sanitize(response.text)
+        cleaned = sanitize_text(response.text)
         text, truncated = _bound_response(cleaned, self._max_response_chars)
         if truncated:
             # Counts only: the content is untrusted and never logged.
@@ -624,16 +644,19 @@ class ExperimentRunner:
             await self._notify_succeeded(result_id)
 
     async def _persist_interrupted(
-        self, result_id: uuid.UUID, claim: _Claim, progress: _Progress
+        self, result_id: uuid.UUID, claim: _Claim, progress: RunProgressSchema
     ) -> None:
         """The worker was cancelled after the claim: fail the result so it
         is not left running until the lease expires. Shielded so the cancel
         that is being handled does not abort the write; if the write fails
         the lease reclaim still recovers the result."""
-        outcome = self._failure(
-            KIND_INTERRUPTED,
-            "Worker stopped before the request finished",
-            progress.attempts,
+        outcome = _with_trace(
+            self._failure(
+                KIND_INTERRUPTED,
+                "Worker stopped before the request finished",
+                progress.attempts,
+            ),
+            progress,
         )
         try:
             await asyncio.shield(
@@ -684,14 +707,39 @@ class ExperimentRunner:
                 outcome.fields,
                 claim.claimed_started_at,
             )
+            if written:
+                # Only the owner of the claim replaces the trace.
+                await ExperimentToolCallRepository(session).replace_for_result(
+                    result_id,
+                    [
+                        ExperimentToolCall(
+                            result_id=result_id,
+                            round=entry.round,
+                            position=entry.position,
+                            tool=entry.tool,
+                            arguments=entry.arguments,
+                            arguments_truncated=entry.arguments_truncated,
+                            output=entry.output,
+                            output_truncated=entry.output_truncated,
+                            is_error=entry.is_error,
+                            latency_ms=entry.latency_ms,
+                        )
+                        for entry in outcome.trace
+                    ],
+                )
             if written and experiment is not None:
                 await finalize_experiment(experiment, results)
-            # The scope commits the outcome and the finalization together.
+            # The scope commits the outcome, the trace and the finalization
+            # together.
+        # Counts only: the trace content is untrusted and never logged.
         logger.info(
-            "result %s %s (stored=%s, error_kind=%s)",
+            "result %s %s (stored=%s, error_kind=%s, tool_calls=%d, "
+            "tool_calls_dropped=%d)",
             result_id,
             outcome.status.value,
             written,
             outcome.fields.get("error_kind"),
+            len(outcome.trace),
+            outcome.dropped_calls,
         )
         return written

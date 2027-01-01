@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from components.experiments import runner as runner_module
+from components.experiments.constants import TRUNCATION_MARKER
 from components.experiments.dependencies import build_experiment_service
 from components.experiments.enums import ExperimentStatus, ResultStatus
 from components.experiments.models import Experiment, ExperimentResult
@@ -990,7 +991,7 @@ async def test_response_is_bounded_with_marker_and_flag(
     assert row.status == ResultStatus.SUCCEEDED
     assert row.response_truncated is truncated
     assert row.response_text is not None
-    marker = runner_module.TRUNCATION_MARKER
+    marker = TRUNCATION_MARKER
     if truncated:
         assert len(row.response_text) == limit  # marker included
         assert row.response_text.endswith(marker)

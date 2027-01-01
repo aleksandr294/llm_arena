@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from components.experiments import constants as experiment_constants
 from components.experiments import utils as experiment_utils
 from components.experiments.utils import (
     EXPECTED_OUTPUT_TOKEN,
@@ -182,10 +183,21 @@ def test_render_helpers_import_no_repository_or_io_module() -> None:
     # Whole-module allow list: the helpers are pure on purpose.
     allowed = {
         "re",
+        # ``json`` encodes tool arguments in memory to bound their size;
+        # ``typing`` is annotations only. Neither does I/O.
+        "json",
+        "typing",
         "collections.abc",
+        "components.experiments.constants",
         "components.experiments.enums",
     }
     assert set(_imported_modules(_tree())) <= allowed
+
+
+def test_experiment_constants_import_nothing() -> None:
+    """The bounds the helpers use live in a leaf module with no imports."""
+    tree = ast.parse(Path(experiment_constants.__file__).read_text())
+    assert _imported_modules(tree) == []
 
 
 def test_render_helpers_make_no_io_or_dynamic_calls() -> None:

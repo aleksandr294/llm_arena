@@ -10,8 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from components.core.database import SessionScope, session_scope
 from components.core.schemas import Principal
+from components.core.utils import tool_hash
 from components.datasets.models import Dataset, TestCase
 from components.experiments.dependencies import build_experiment_service
+from components.experiments.enums import ResultStatus
+from components.experiments.models import Experiment
+from components.experiments.repository import ExperimentResultRepository
 from components.experiments.schemas import (
     ExperimentConfigSchema,
     ExperimentCreateSchema,
@@ -205,3 +209,41 @@ async def make_experiment(
             )
             await service.start(ROOT, experiment_id)
     return experiment_id
+
+
+TOOL_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+
+
+async def make_tool_experiment(
+    factory: Factory,
+    server_id: uuid.UUID,
+    tool: str = "read",
+    owner: Principal | None = None,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A started one-case experiment whose frozen config allows ``tool``
+    (description ``d``, schema ``TOOL_SCHEMA``) on one MCP server. Returns
+    the experiment id and the id of its pending result."""
+    experiment_id = await make_experiment(
+        factory, cases=1, start=True, owner=owner
+    )
+    snapshot = {
+        "server_id": str(server_id),
+        "name": "s",
+        "tools": [
+            {
+                "name": tool,
+                "description": "d",
+                "input_schema": TOOL_SCHEMA,
+                "hash": tool_hash(tool, "d", TOOL_SCHEMA),
+            }
+        ],
+    }
+    async with factory() as session:
+        experiment = await session.get(Experiment, experiment_id)
+        assert experiment is not None
+        experiment.config = {**experiment.config, "mcp_snapshot": [snapshot]}
+        await session.commit()
+        (result_id,) = await ExperimentResultRepository(
+            session
+        ).list_ids_by_status(experiment_id, ResultStatus.PENDING)
+    return experiment_id, result_id

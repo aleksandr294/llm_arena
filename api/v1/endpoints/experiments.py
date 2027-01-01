@@ -22,6 +22,7 @@ from components.experiments.exceptions import (
     ExperimentNotFoundError,
     ExperimentValidationError,
     InvalidTransitionError,
+    ResultNotFoundError,
 )
 from components.experiments.schemas import (
     ExperimentCreateSchema,
@@ -31,6 +32,8 @@ from components.experiments.schemas import (
     ExperimentResultPageSchema,
     ExperimentResultSchema,
     ExperimentSchema,
+    ExperimentToolCallPageSchema,
+    ExperimentToolCallSchema,
 )
 from components.experiments.service import EnqueueResults, ExperimentService
 from components.experiments.tasks import submit_results
@@ -178,6 +181,40 @@ async def list_results(
         raise not_found("Experiment not found") from None
     return ExperimentResultPageSchema(
         items=[ExperimentResultSchema.model_validate(i) for i in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{experiment_id}/results/{result_id}/tool-calls",
+    response_model=ExperimentToolCallPageSchema,
+    summary="List the tool calls of a result",
+    description=(
+        "The MCP tool calls made while generating the result, in call "
+        "order. Arguments and output are untrusted, bounded text."
+    ),
+    responses=errors(401, 404),
+)
+async def list_tool_calls(
+    experiment_id: uuid.UUID,
+    result_id: uuid.UUID,
+    service: ServiceDep,
+    principal: PrincipalDep,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> ExperimentToolCallPageSchema:
+    try:
+        items, total = await service.list_tool_calls(
+            principal, experiment_id, result_id, limit, offset
+        )
+    except ExperimentNotFoundError:
+        raise not_found("Experiment not found") from None
+    except ResultNotFoundError:
+        raise not_found("Result not found") from None
+    return ExperimentToolCallPageSchema(
+        items=[ExperimentToolCallSchema.model_validate(i) for i in items],
         total=total,
         limit=limit,
         offset=offset,

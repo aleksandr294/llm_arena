@@ -9,10 +9,26 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from components.core.schemas import Principal
 from components.datasets.models import Dataset, TestCase
 from components.evaluation.models import EvaluationResult
-from components.experiments.models import Experiment, ExperimentResult
+from components.experiments.models import (
+    Experiment,
+    ExperimentResult,
+    ExperimentToolCall,
+)
 from tests.access import seed_principal
 
 Factory = async_sessionmaker[AsyncSession]
+
+
+@dataclass
+class Call:
+    """One stored tool call; calls of a row are stored in round 1, in
+    list order."""
+
+    output: str = "data"
+    is_error: bool = False
+    latency: float = 10.0
+    tool: str = "read"
+    arguments: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -28,6 +44,7 @@ class Row:
     text: str | None = None
     attempts: int = 1
     truncated: bool = False
+    calls: list[Call] = field(default_factory=list)
 
 
 def targets(*models: str) -> list[dict[str, str]]:
@@ -98,6 +115,21 @@ async def seed(
             )
             session.add(result)
             await session.flush()
+            session.add_all(
+                [
+                    ExperimentToolCall(
+                        result_id=result.id,
+                        round=1,
+                        position=index,
+                        tool=call.tool,
+                        arguments=call.arguments,
+                        output=call.output,
+                        is_error=call.is_error,
+                        latency_ms=call.latency,
+                    )
+                    for index, call in enumerate(row.calls)
+                ]
+            )
             for evaluator_id, status in row.evals.items():
                 session.add(
                     EvaluationResult(
