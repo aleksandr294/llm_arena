@@ -43,6 +43,11 @@ ENTRIES: list[dict[str, Any]] = [
         "types": {"a": "object"},
     },
 ]
+ENTRIES += [
+    {"type": "tool_called", "name": "search"},
+    {"type": "tool_args_match"},
+    {"type": "max_tool_calls", "max_calls": 1},
+]
 ENTRY_IDS = [f"{i}-{e['type']}" for i, e in enumerate(ENTRIES)]
 
 

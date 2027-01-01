@@ -178,7 +178,10 @@ class EvaluationService:
                     details={"reason": "missing_response"},
                 )
             return build_evaluator(entry).evaluate(
-                data.response_text, data.expected_output
+                data.response_text,
+                data.expected_output,
+                data.tool_calls,
+                data.expected_tool_calls,
             )
         except Exception as exc:
             # Only the class name: messages may echo the response.

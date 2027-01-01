@@ -118,7 +118,7 @@ async def test_evaluator_exception_is_stored_as_error(
 ) -> None:
     ids = await _make(session_factory)
 
-    def boom(self: Any, response_text: str, expected: str | None) -> Any:
+    def boom(self: Any, *args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("secret r1 text")
 
     monkeypatch.setattr(evaluators.ContainsEvaluator, "evaluate", boom)

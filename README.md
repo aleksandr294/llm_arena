@@ -430,6 +430,7 @@ Reference pages (moved out of this file; content unchanged):
 - [Access control and ownership](docs/access-control.md)
 - [Admin panel](docs/admin-panel.md)
 - [MCP servers and stored credentials](docs/mcp-servers.md)
+- [MCP tools, tool evaluators and side effects](docs/mcp.md)
 - [Interactive API documentation](docs/api-documentation.md)
 - [Migrations](docs/migrations.md)
 - [Quality checks and real-provider tests](docs/testing.md)
